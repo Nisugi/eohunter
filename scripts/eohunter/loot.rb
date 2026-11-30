@@ -84,19 +84,22 @@ module EO::Engine
       # @param world [World]
       # @param targets_policy [Targets::Policy] for the fight check
       # @param policy [Loot::Policy]
-      # @param final [Boolean] the final loot: no delay, and the floor counts
+      # @param final [Boolean] the floor counts
+      # @param hurry [Boolean] no delay; the final loot before leaving, or
+      #   a group order. final_loot alone is not one: it is final for the
+      #   floor, and as the hurry too it looted every kill under delay_loot
       # @param last_at [Time, nil] when the delayed loot last ran
       # @param now [Time] the clock, for the delay
       # @param looted [Array<String>] corpse ids already looted here
       # @return [Symbol, nil] :corpses, :floor, or nil
-      def reason(world, targets_policy, policy, final: false, last_at: nil, now: Time.now, looted: [])
+      def reason(world, targets_policy, policy, final: false, hurry: final, last_at: nil, now: Time.now, looted: [])
         return nil unless world.claim_mine?
         return nil if no_loot_room?(world.room)
 
         corpses = deaders(world.room).reject { |c| looted.include?(c.id.to_s) }
         fighting = Targets.candidates(world.room.targets, targets_policy).any?
         if corpses.any?
-          return nil if policy.delay && fighting && !final && last_at && now - last_at < policy.delay_seconds
+          return nil if policy.delay && fighting && !hurry && last_at && now - last_at < policy.delay_seconds
 
           :corpses
         elsif !fighting && floor_loot(world.room).any? && final
@@ -261,7 +264,7 @@ module EO::Engine
         return false if @follower && !@assigned
         return false if @group && !@group.solo? && !@group.looting_done?
 
-        @reason = EO::Engine::Loot::Predicates.reason(world, @targets_policy, @policy, final: @final || @policy.final || @assigned,
+        @reason = EO::Engine::Loot::Predicates.reason(world, @targets_policy, @policy, final: @final || @policy.final || @assigned, hurry: @final || @assigned,
                                                                                        last_at: @last_at, now: @clock.now, looted: @looted)
         @reason = nil if @reason == :floor && floor_signature(world) == @floor_looted_signature
         @assigned = false if @follower && @reason.nil?
