@@ -110,6 +110,20 @@ module EO::Engine
         Array(world.room.players).any? { |p| p.status.to_s =~ STUNNED && nouns.include?(p.noun.to_s) }
       end
 
+      # The first group member here who cannot follow a walk: stunned,
+      # webbed, asleep or otherwise held, or alive on the ground or on their knees.
+      #
+      # @param world [World]
+      # @return [String, nil] their name, nil when everyone can
+      def group_member_held(world)
+        nouns = world.group_nouns
+        held = Array(world.room.players).find do |p|
+          status = p.status.to_s
+          nouns.include?(p.noun.to_s) && status !~ /dead/ && (status =~ STUNNED || status =~ DOWN || status =~ KNEELING)
+        end
+        held&.noun&.to_s
+      end
+
       # A living group member on the ground: nobody walks off and leaves them.
       #
       # @param world [World]
@@ -292,15 +306,19 @@ module EO::Engine
       # @param resting [#call] -> Boolean, true while Rest holds the character down
       # @param stance [#call] (name) -> Boolean
       # @param follower [Boolean] a follower never stops for a deader
+      # @param getting_out [#call, nil] -> Boolean, Rest#getting_out?: a
+      #   pull waits while a wounded member is being got out
       # @param moving [#call, nil] -> Boolean, we are about to move: a kneeling
       #   group member is pulled up too
       # @param pull_requests [#call, nil] -> Hash{String => Float}, the group's
       #   members asking to be pulled, name => when they began asking
       # @param clock [#call, nil] -> Float, seconds
-      def initialize(policy:, resting: nil, stance: nil, follower: false, moving: nil, pull_requests: nil, clock: nil)
+      def initialize(policy:, resting: nil, stance: nil, follower: false, getting_out: nil, moving: nil,
+                     pull_requests: nil, clock: nil)
         super()
         @policy = policy
         @resting = resting || -> { false }
+        @getting_out = getting_out || -> { false }
         @moving = moving || -> { false }
         @pull_requests = pull_requests || -> { {} }
         @clock = clock || -> { Time.now.to_f }
@@ -353,6 +371,8 @@ module EO::Engine
         settle_refused(world)
         @reason = EO::Engine::Survival::Predicates.reason(world, @policy, resting: @resting.call, follower: @follower,
                                                                           moving: @moving.call, refused: @refused.keys)
+        # the fog or the drag takes them as they lie
+        @reason = nil if @reason == :pull && @getting_out.call
         !@reason.nil?
       end
 

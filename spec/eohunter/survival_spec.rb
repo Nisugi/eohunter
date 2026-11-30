@@ -275,6 +275,16 @@ RSpec.describe EO::Engine::Behaviors::Survival do
     expect(EO::Engine::Survival::Predicates.to_pull(world, policy).map(&:noun)).to eq(['Cal'])
   end
 
+  it 'leaves a pull to the fog or drag while a wounded member is got out' do
+    out = true
+    holding = EO::Engine::Behaviors::Survival.new(policy: policy, getting_out: -> { out })
+    room.targets = [OpenStruct.new(type: 'aggressive npc')]
+    room.players = [OpenStruct.new(noun: 'Cal', status: 'prone')]
+    expect(holding.wants_control?(world)).to be false
+    out = false
+    expect(holding.wants_control?(world)).to be true
+  end
+
   it 'escapes, stands and pulls through the actions' do
     room.title = '[Temporal Rift]'
     escape = instance_double(EO::Engine::Actions::Escape, call: EO::Engine::Actions::Result.new(status: :success))

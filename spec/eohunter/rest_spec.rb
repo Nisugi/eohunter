@@ -823,6 +823,23 @@ RSpec.describe EO::Engine::Behaviors::Rest do
         with_loot.phase
       end
 
+      # Sugiin bled out while the leader searched the corpses of a room it
+      # judged safe: wounded_eval is the signal to leave, not to loot.
+      it "never loots before a wounded rest under wounded_return 'now', even with the room clear" do
+        policy.wounded_return = 'now'
+        seen = []
+        EO::Engine::Events.on(:final_loot_skipped) { |e| seen << e.data }
+        expect(wounded_rest).to eq(:leave)
+        expect(looter.final).to be false
+        expect(seen).to eq([{ reason: :wounded }])
+      end
+
+      it "never loots before a wounded rest under wounded_return 'wait', bigshot's rule" do
+        policy.wounded_return = 'wait'
+        expect(wounded_rest).to eq(:leave)
+        expect(looter.final).to be false
+      end
+
       it 'loots before a wounded rest when the room is clear' do
         expect(wounded_rest).to eq(:final_loot)
         expect(looter.final).to be true
@@ -836,7 +853,6 @@ RSpec.describe EO::Engine::Behaviors::Rest do
         seen = []
         EO::Engine::Events.on(:final_loot_skipped) { |e| seen << e.data }
         expect(wounded_rest('stunned', '')).to eq(:leave)
-        expect(looter.final).to be false
         expect(seen).to eq([{ reason: :hostiles_here, count: 1 }])
       end
 

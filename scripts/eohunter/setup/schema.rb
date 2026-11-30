@@ -11,7 +11,7 @@ module EO
         'creatures' => %w[targets quickhunt_targets invalid_targets always_flee_from boons_ignore boons_flee track track_creature],
         'hunting'   => %w[hunting_stance wander_stance stand_stance turbo weapon_reaction loot_script priority delay_loot loot_stance sneaky_sneaky flee_count flee_message wander_wait
                           flee_clouds flee_vines flee_webs flee_voids lone_targets_only final_loot ignore_disks box_in_hand],
-        'rest'      => %w[fried overkill lte_boost oom encumbered encumbrance_grace_seconds wounded_eval watchdog_return creeping_dread crushing_dread wot_poison confusion
+        'rest'      => %w[fried overkill lte_boost oom encumbered encumbrance_grace_seconds wounded_eval wounded_return watchdog_return creeping_dread crushing_dread wot_poison confusion
                           resting_room_id return_waypoint_ids resting_commands resting_scripts after_town_rest
                           rest_till_exp rest_till_mana rest_till_spirit rest_till_percentstamina
                           fog_return custom_fog fog_optional fog_rift
@@ -100,6 +100,7 @@ module EO
         'troubadours_rally'           => ['Rally the group (1040)', 'Troubadour\'s Rally when you are webbed, asleep, stunned or frozen, or a group member has an ailment.'],
         'group_aid'                   => ['Group aid', 'Help a group member who has an ailment you can cure. One who is stunned, webbed or asleep comes before your own poison; their poison or disease comes after yours.'],
         'group_deader'                => ['Stop for a dead member', 'Stop hunting when a group member dies.'],
+        'wounded_return'              => ['When someone is wounded', 'How a wounded rest leaves the room. Applies to you and, in a group, to any member.'],
         'watchdog_return'             => ['Go home on a watchdog trip', 'When the watchdog trips with creatures in the room, return to rest instead of stopping the hunt there.'],
         'group_member_died'           => ['When a member dies', 'What the leader does when a follower dies. Bring goes back for the body and takes it home the way below.'],
         'group_bring_by'              => ['Bring the body by', 'How Bring takes the body home. Drag empties your hands and drags it; fog groups it and uses your return method, only when that is known and affordable. The second way is used when a drag will not budge or the fog cannot go.'],
@@ -191,6 +192,8 @@ module EO
         'turbo'             => [['off', 'Off'], ['stance', 'Stance'], ['all', 'All']],
         'group_member_died' => [['leave', 'Go rest, leave the body'], ['bring', 'Bring the body home'],
                                 ['stop', 'Stop the hunt where we are'], ['continue', 'Keep hunting']],
+        'wounded_return'    => [['loot', 'Loot first if nothing here can act'], ['wait', 'Leave without looting'],
+                                ['now', 'Leave at once, waiting for nobody']],
         'group_bring_by'    => [['fog_drag', 'Fog, drag when the fog cannot go'], ['drag_fog', 'Drag, fog when too heavy'],
                                 ['fog', 'Fog only'], ['drag', 'Drag only']],
         # Lich's CreatureInstance::BODY_PARTS, spaced as AIM takes them, without
