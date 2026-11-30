@@ -67,6 +67,26 @@ RSpec.describe EO::Engine::Actions::Loot do
   end
 end
 
+RSpec.describe EO::Engine::Loot::Library do
+  it 'builds a pass for a plain eloot or no script, so arguments or another script still run it' do
+    settings = { skin_enable: false }
+    stub_const('EO::Settings', Module.new)
+    allow(EO::Settings).to receive(:load_profile).with('eloot').and_return(settings)
+    stub_const('EO::Loot', Module.new { def self.build(*, **) = :pass })
+    expect(described_class.build(EO::Engine::Loot::Policy.new(script: 'eloot'))).to eq(:pass)
+    expect(described_class.build(EO::Engine::Loot::Policy.new(script: 'eloot --fast'))).to be_nil
+    expect(described_class.build(EO::Engine::Loot::Policy.new(script: 'myloot'))).to be_nil
+    expect(described_class.build(EO::Engine::Loot::Policy.new)).to eq(:pass)
+  end
+
+  it 'builds none without eloot settings, so no script named is a plain LOOT' do
+    stub_const('EO::Settings', Module.new)
+    allow(EO::Settings).to receive(:load_profile).with('eloot').and_return(nil)
+    stub_const('EO::Loot', Module.new { def self.build(*, **) = :pass })
+    expect(described_class.build(EO::Engine::Loot::Policy.new)).to be_nil
+  end
+end
+
 RSpec.describe EO::Engine::Behaviors::Loot do
   def npc(id, status: '', type: 'aggressive npc')
     OpenStruct.new(id: id.to_s, name: 'kobold', noun: 'kobold', status: status, type: type)
@@ -107,6 +127,8 @@ RSpec.describe EO::Engine::Behaviors::Loot do
     allow_any_instance_of(EO::Engine::Actions::LteBoost).to receive(:send_and_match)
       .and_return(EO::Engine::Actions::Result.new(status: :success, line: 'You have deducted 500 experience points from your field experience.'))
     allow_any_instance_of(EO::Engine::Actions::LteBoost).to receive(:sleep)
+    # the script, unless a spec hands the behavior a looting pass
+    allow(EO::Engine::Loot::Library).to receive(:build).and_return(nil)
   end
 
   after { EO::Engine::Events.reset! }
@@ -364,6 +386,79 @@ RSpec.describe EO::Engine::Behaviors::Loot do
     expect(loot.tick(world).reason).to eq(:script_finished)
     expect(loot.wants_control?(world)).to be false
     expect(sent).to be_empty
+  end
+
+  describe "libeo's looting pass in place of the script" do
+    let(:pass) do
+      Class.new do
+        attr_reader :calls
+        attr_accessor :steps, :last
+
+        def initialize = (@calls = []; @steps = [])
+        def start = @calls << :start
+        def step = (@calls << :step; @steps.shift || :done)
+        def finish = @calls << :finish
+        def restore_hands = @calls << :restore_hands
+      end.new
+    end
+    let(:loot) do
+      described_class.new(policy: policy, targets_policy: EO::Engine::Targets::Policy.new, rest_policy: rest_policy,
+                          counters: counters, scripts: scripts, stance: ->(_s) { true }, library: ->(_p) { pass })
+    end
+
+    before { policy.script = 'eloot' }
+
+    it 'runs the pass a step a tick, starts no script, and marks its corpses looted' do
+      pass.steps = %i[searched looted]
+      loot.wants_control?(world)
+      expect(loot.tick(world).reason).to eq(:script_started)
+      expect(loot.tick(world).reason).to eq(:searched)
+      expect(loot.tick(world).reason).to eq(:looted)
+      expect(loot.tick(world).reason).to eq(:script_finished)
+      expect(pass.calls).to eq(%i[start step step step finish])
+      expect(scripts.started).to be_empty
+      expect(loot.wants_control?(world)).to be false
+    end
+
+    it 'runs the pass with no loot script named, in place of a plain LOOT' do
+      policy.script = nil
+      loot.wants_control?(world)
+      expect(loot.tick(world).reason).to eq(:script_started)
+      expect(loot.tick(world).reason).to eq(:script_finished)
+      expect(pass.calls).to eq(%i[start step finish])
+      expect(scripts.started).to be_empty
+    end
+
+    it 'gives the hands back when another behavior takes the tick, and leaves the corpses for the next pass' do
+      pass.steps = %i[searched]
+      loot.wants_control?(world)
+      loot.tick(world)
+      loot.preempted!(world)
+      expect(pass.calls).to eq(%i[start finish restore_hands])
+      expect(loot.wants_control?(world)).to be true
+    end
+
+    it 'calls for a rest when something cannot be put away' do
+      stuck = []
+      EO::Engine::Events.on(:loot_stuck) { |e| stuck << e.data[:reason] }
+      pass.steps = %i[no_room]
+      pass.last = OpenStruct.new(name: 'iron coffer')
+      loot.wants_control?(world)
+      loot.tick(world)
+      expect(loot.tick(world).reason).to eq(:box_in_hand)
+      expect(stuck).to eq(["No room for iron coffer, couldn't store"])
+    end
+
+    it 'gives up the pass for the hunt when it raises, and the script loots' do
+      pass.define_singleton_method(:step) { raise 'boom' }
+      loot.wants_control?(world)
+      loot.tick(world)
+      expect(loot.tick(world).reason).to eq(:loot_pass_error)
+      expect(pass.calls).to include(:restore_hands)
+      loot.wants_control?(world)
+      expect(loot.tick(world).reason).to eq(:script_started)
+      expect(scripts.started).to eq([['eloot', nil]])
+    end
   end
 
   # A loot script is a child sending on our behalf. Nothing stopped it when

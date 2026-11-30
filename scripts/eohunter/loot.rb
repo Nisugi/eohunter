@@ -107,6 +107,33 @@ module EO::Engine
         end
       end
     end
+
+    # eloot's looting run in our own thread: libeo's EO::Loot::Pass, built
+    # from eloot's settings, in place of starting ;eloot. For a loot_script
+    # of plain "eloot" or none (arguments mean the player wants the script,
+    # and another name is that script), a libeo with EO::Loot.build, and
+    # eloot settings to read; otherwise nil, and the script runs, or plain
+    # LOOT with no script named.
+    module Library
+      module_function
+
+      # @param policy [Loot::Policy]
+      # @return [EO::Loot::Pass, nil]
+      def build(policy)
+        return nil unless ['', 'eloot'].include?(policy.script.to_s.strip)
+        return nil unless defined?(::EO::Loot) && ::EO::Loot.respond_to?(:build) && defined?(::EO::Settings)
+
+        settings = ::EO::Settings.load_profile('eloot')
+        return nil if settings.nil?
+
+        # libeo's debug lines are the trace's (loot_note), not the game window's
+        say = lambda do |type:, text:|
+          type.to_s == 'debug' ? Events.emit(:loot_note, text: text.to_s.strip) : ::Lich::Messaging.msg(type.to_s, text)
+        end
+        ::EO::Loot.build(settings, say: say,
+                                   save: ->(*) { ::EO::Settings.save_profile('eloot', settings) })
+      end
+    end
   end
 
   module Actions
@@ -179,8 +206,11 @@ module EO::Engine
       # @param group [Group::Leader, nil] the leader's: the looter choice and the wait for it
       # @param follower [Boolean] loots only when assigned by a loot order
       # @param clock [#now] the time source, injectable for specs
+      # @param library [#call] (policy) -> a looting pass (EO::Loot::Pass)
+      #   to run in place of the loot script, or nil for the script
       def initialize(policy:, targets_policy:, rest_policy: EO::Engine::Rest::Policy.new, counters: EO::Engine::Rest::Counters.new,
-                     scripts: nil, stance: nil, wander_stance: nil, group: nil, follower: false, clock: Time)
+                     scripts: nil, stance: nil, wander_stance: nil, group: nil, follower: false, clock: Time,
+                     library: EO::Engine::Loot::Library.method(:build))
         super()
         @policy = policy
         @targets_policy = targets_policy
@@ -202,6 +232,9 @@ module EO::Engine
         @final = false
         @script_running = false
         @script_corpses = []
+        @library = library
+        @pass = nil
+        @pass_running = false
         Events.on(:entered_room) { @looted.clear; @attempts.clear; @counted.clear }
       end
 
@@ -316,9 +349,9 @@ module EO::Engine
           end
         end
 
-        account(world, @policy.script ? EO::Engine::Loot::Predicates.deaders(world.room) : [corpse])
+        account(world, scripted? ? EO::Engine::Loot::Predicates.deaders(world.room) : [corpse])
         @last_at = @clock.now
-        if @policy.script
+        if scripted?
           start_script(world)
         else
           result = Actions::Loot.new(world, target: corpse).call
@@ -388,7 +421,7 @@ module EO::Engine
         @reason = nil
         return hand_off_floor(world) if handed_off_floor?(world)
 
-        if @policy.script
+        if scripted?
           start_script(world)
         else
           loot_room(world)
@@ -432,6 +465,8 @@ module EO::Engine
       # run_script: a running or paused copy is killed first; the
       # script loots the whole room, so every corpse here is its.
       def start_script(world)
+        return start_pass(world) if pass
+
         name = @policy.script.to_s.split(/\s+/).first
         args = @policy.script.to_s.split(/\s+/, 2)[1]
         if @scripts.running?(name)
@@ -455,6 +490,7 @@ module EO::Engine
       # @return [void]
       def stop_script!(done: true)
         return unless @script_running
+        return stop_pass!(done: done) if @pass_running
 
         name = @policy.script.to_s.split(/\s+/).first
         @scripts.kill(name) if name && !name.empty?
@@ -464,6 +500,8 @@ module EO::Engine
       end
 
       def watch_script(world)
+        return step_pass(world) if @pass_running
+
         name = @policy.script.to_s.split(/\s+/).first
         if @scripts.running?(name) && !@scripts.paused?(name)
           return nil
@@ -484,6 +522,92 @@ module EO::Engine
           end
         end
         Actions::Result.new(status: :success, reason: :script_finished)
+      end
+
+      # A script or the looting pass loots the whole room; neither, and
+      # each corpse gets a plain LOOT.
+      def scripted? = @policy.script || !pass.nil?
+
+      # The looting pass, built once (it reads what the character carries
+      # from the game); false once there is none, or after one failed, and
+      # the script runs from then on.
+      def pass
+        @pass = (@library&.call(@policy) || false) if @pass.nil?
+        @pass || nil
+      end
+
+      # The pass loots the whole room, like the script: every corpse here
+      # is its.
+      def start_pass(world)
+        @script_corpses = EO::Engine::Loot::Predicates.deaders(world.room).map { |c| c.id.to_s }
+        guard_pass { @pass.start }
+        return Actions::Result.new(status: :failed, reason: :loot_pass_error) unless @pass
+
+        @script_running = true
+        @pass_running = true
+        Events.emit(:loot_script_started, script: 'eloot (libeo)')
+        Actions::Result.new(status: :success, reason: :script_started)
+      end
+
+      # One step of the pass a tick, so Survival, Cleanse and Flee have
+      # their turn between them. Something it could not put away is the
+      # script's box in hand: a forced rest.
+      def step_pass(world)
+        result = guard_pass { @pass.step }
+        return Actions::Result.new(status: :failed, reason: :loot_pass_error) unless @pass
+
+        case result
+        when :done
+          end_pass(world)
+          Actions::Result.new(status: :success, reason: :script_finished)
+        when :no_room
+          item = @pass.last
+          end_pass(world)
+          Events.emit(:loot_stuck, reason: "No room for #{item&.name || 'an item'}, couldn't store")
+          Actions::Result.new(status: :failed, reason: :box_in_hand)
+        else
+          Actions::Result.new(status: :success, reason: result)
+        end
+      end
+
+      def end_pass(world)
+        guard_pass { @pass.finish }
+        @script_running = false
+        @pass_running = false
+        @looted.concat(@script_corpses)
+        @script_corpses = []
+        @floor_looted_signature = floor_signature(world)
+      end
+
+      # Stopped part way: the hands given back, so what took the tick has
+      # them free. Without +done+ the corpses are left for the next pass.
+      def stop_pass!(done: true)
+        guard_pass do
+          @pass.finish
+          @pass.restore_hands
+        end
+        @script_running = false
+        @pass_running = false
+        @looted.concat(@script_corpses) if done
+        @script_corpses = []
+      end
+
+      # A pass that raised is given up for the hunt, the hands put back,
+      # and the script loots from then on.
+      def guard_pass
+        yield
+      rescue StandardError => e
+        Events.emit(:loot_pass_error, error: "#{e.class}: #{e.message}", at: e.backtrace&.first)
+        failed = @pass
+        @pass = false
+        @script_running = false
+        @pass_running = false
+        begin
+          failed.restore_hands if failed
+        rescue StandardError
+          nil
+        end
+        nil
       end
 
       def note_room(world)
