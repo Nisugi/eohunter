@@ -40,6 +40,7 @@ RSpec.describe EO::Engine::Loot::Predicates do
     expect(reason(now: now, last_at: now - 5)).to be_nil
     expect(reason(now: now, last_at: now - 15)).to eq(:corpses)
     expect(reason(now: now, last_at: now - 5, final: true)).to eq(:corpses)
+    expect(reason(now: now, last_at: now - 5, final: true, hurry: false)).to be_nil
   end
 
   it 'loots the floor only on a final loot with nothing to fight' do
@@ -308,6 +309,18 @@ RSpec.describe EO::Engine::Behaviors::Loot do
       expect(sent).to eq(['loot #1', 'loot #1', 'loot #1', 'loot room'])
       expect(counters.lte_boosts).to eq(1)
       expect(counters.overkill).to eq(0)
+    end
+
+    # final_loot was passed as the final loot itself, which skips the
+    # delay, so with both on every kill was skinned and searched at once.
+    it 'still delays the next corpse with final_loot on' do
+      policy.delay = true
+      policy.final = true
+      room.targets = [npc(2)]
+      expect(loot.wants_control?(world)).to be true
+      loot.tick(world)
+      room.creatures << npc(3, status: 'dead')
+      expect(loot.wants_control?(world)).to be false
     end
 
     it 'hands the final loot of the floor to the final looter and does not loot it again' do
