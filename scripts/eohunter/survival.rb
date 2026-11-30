@@ -281,10 +281,9 @@ module EO::Engine
         @rooted = false
         @announced_dead = false
         @death_sent = false
-        @announced_deader = false
         Events.on(:rooted) { @rooted = true }
         Events.on(:unrooted) { @rooted = false }
-        Events.on(:entered_room) { @rooted = false; @announced_deader = false }
+        Events.on(:entered_room) { @rooted = false }
       end
 
       # The most urgent behavior there is.
@@ -364,15 +363,14 @@ module EO::Engine
         end
       end
 
-      # bigshot pauses itself and says ";u bigshot" to go on. The
-      # engine reports it once per room and stays here until the script
-      # decides; the pause is the script's.
+      # bigshot pauses itself and says ";u bigshot" to go on, and pauses
+      # again on its next check while the player is still dead
+      # (check_for_deaders_prone 3599). The engine reports it every tick
+      # and the script pauses on each report; :skipped, not :failed, so
+      # the ticks between unpauses never count as a failure streak.
       def deader(world)
-        unless @announced_deader
-          @announced_deader = true
-          Events.emit(:deader, room: world.room.id, players: Array(world.room.players).select { |p| p.status.to_s =~ /dead/ }.map(&:noun))
-        end
-        Actions::Result.new(status: :failed, reason: :deader)
+        Events.emit(:deader, room: world.room.id, players: Array(world.room.players).select { |p| p.status.to_s =~ /dead/ }.map(&:noun))
+        Actions::Result.new(status: :skipped, reason: :deader)
       end
     end
   end
