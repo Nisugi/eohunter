@@ -649,6 +649,7 @@ module EO::Engine
         when :hunting_room then prepare_departure(world) || step_room(world, @policy.hunting_room, :arrived)
         when :arrived then step_arrived(world)
         when :hold then step_hold(world)
+        when :rest_gather then step_rest_gather(world)
         when :done then finish(world)
         end
       end
@@ -1080,9 +1081,15 @@ module EO::Engine
         Array(@after_prep).each { |o| @group.order(o, room: world.room.id) }
         @after_prep = nil
         Actions::GroupOpen.new(world).call
-        hold(world, :followers_resting_prep, next_phase: :resting, follow: true) do
-          @group.all_present?(world) && !@group.roundtime? && @group.rest_prep_complete?
-        end
+        # No call-back while they prep: a follower's own resting scripts
+        # (eherbs, a sell) walk it away, and follow_now would pull it
+        # back mid-shop. Once all are done, the gather.
+        hold(world, :followers_resting_prep, next_phase: :rest_gather) { @group.rest_prep_complete? }
+      end
+
+      # Everyone back from their resting scripts, out of roundtime.
+      def step_rest_gather(world)
+        hold(world, :rest_gather, next_phase: :resting, follow: true) { @group.all_present?(world) && !@group.roundtime? }
       end
 
       # bigshot prep_and_rest_commands 5890 and run_scripts 5855: each

@@ -847,6 +847,15 @@ RSpec.describe EO::Engine::Behaviors::Follow do
       expect(follow.wants_control?(world)).to be false
     end
 
+    it 'leaves us alone once we have reached the resting room, until called back' do
+      room.id = 100
+      follow.wants_control?(world)
+      room.id = 300 # eherbs walked us to the herbalist
+      expect(follow.wants_control?(world)).to be false
+      follow.rejoin!
+      expect(follow.wants_control?(world)).to be true
+    end
+
     it 'goes to the resting room, not to the leader, from anywhere else' do
       room.id = 50
       expect(follow.wants_control?(world)).to be true
@@ -1322,10 +1331,13 @@ RSpec.describe EO::Engine::Behaviors::Rest, 'with a group' do
     room.id = policy.resting_room
     hub.report('Bob', report('Bob', rest_prep_done: false))
     rest.tick(world)
-    expect(orders_sent).to eq(%i[resting_prep resting_scripts_start follow_now])
+    expect(orders_sent).to eq(%i[resting_prep resting_scripts_start]) # no call-back while Bob preps
     expect(rest.phase).to eq(:hold)
     hub.report('Bob', report('Bob', rest_prep_done: true))
     rest.tick(world)
+    expect(rest.phase).to eq(:rest_gather)
+    rest.tick(world)
+    expect(orders_sent.last).to eq(:follow_now)
     expect(rest.phase).to eq(:resting)
   end
 
