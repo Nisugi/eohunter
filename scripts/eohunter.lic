@@ -1152,7 +1152,7 @@ if mode == 'tail'
     engine.stop!(:leader_lost) if member.lost?
   end
   # the report again between ticks, so a blocking action never reads as a lost follower
-  member.keep_alive!
+  member.keep_alive!(wounded: behaviors[:rest_policy]&.wounded)
   # the watch, from the running script (Lich removes a dead script's hooks)
   EO::Engine::Watch.install!
   engine.run

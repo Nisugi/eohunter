@@ -1784,6 +1784,21 @@ RSpec.describe EO::Engine::Group::Member do
       expect(alive).to be true
       expect(calls).to be > 1
     end
+
+    it 'reports a wound at once, without waiting on a tick the engine is holding' do
+      hub.open_hunt(leader: 'Lead', expected: ['Bob'], rooms: {})
+      member.register
+      member.report(report('Bob'))
+      hurt = false
+
+      member.keep_alive!(interval: 60, wounded: -> { hurt }, watch: 0.01)
+      hurt = true
+      deadline = Time.now + 5
+      sleep 0.01 until hub.reports['Bob']&.wounded || Time.now > deadline
+      member.stop_pulse!
+
+      expect(hub.reports['Bob'].wounded).to be true
+    end
   end
 end
 
