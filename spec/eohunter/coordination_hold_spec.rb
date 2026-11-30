@@ -5,13 +5,11 @@ require_relative 'support/fake_world'
 
 RSpec.describe EO::Engine::Coordination::HoldPilot do
   before(:context) do
-    root = ENV['EO_COORDINATION_ROOT']
-    skip 'set EO_COORDINATION_ROOT to the libeocoordination scripts directory' if root.nil? || root.empty?
-    require File.join(File.expand_path(root), 'eocoordination/protocol')
+    require File.join(LIBEO_DIR, 'scripts', 'eo', 'coordination', 'protocol')
   end
 
   before do
-    allow(EO::Coordination).to receive(:require_version).and_return(true)
+    allow(EO).to receive(:require).and_return(true)
   end
 
   let(:world) { FakeWorld.new }
@@ -63,7 +61,7 @@ RSpec.describe EO::Engine::Coordination::HoldPilot do
   end
 
   it 'requires the coordination-library API version when constructed' do
-    expect(EO::Coordination).to receive(:require_version)
+    expect(EO).to receive(:require)
       .with(EO::Engine::Coordination::LIBRARY_VERSION).and_return(true)
     pilot
   end

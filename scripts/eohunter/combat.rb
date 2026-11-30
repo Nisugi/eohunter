@@ -152,11 +152,11 @@ module EO::Engine
       MAX_HINDRANCE_RETRIES = 3 # bigshot cast_spell max_attempts
 
       # The sanctuary refusal: no spells of war here.
-      BLOCKED   = /^Be at peace my child, there is no need for spells of war in here\.$|Spells of War cannot be cast/
+      BLOCKED   = ::EO::Casting::REFUSED_HERE
       # The cast went nowhere: no target, or the target left mid-cast.
       NO_TARGET = /^Cast at what\?$|^You do not currently have a target\.$|leaving you casting at nothing but thin air!$/
       # The hindrance line that earns a retry.
-      HINDERED  = /^\[Spell Hindrance for/
+      HINDERED  = ::EO::Casting::HINDERED
       # The spell fizzled.
       FIZZLED   = /^Your magic fizzles ineffectually\.$/
       # A debuff holds the prepare shut: Mystic Impedance (1708), 30 seconds

@@ -7,24 +7,21 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    env:
+      # the specs load libeo (EO::Cleanse, EO::Coordination) from here
+      LIBEO_DIR: ${{ github.workspace }}/libeo
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: elanthia-online/libeo
+          path: libeo
       - uses: ruby/setup-ruby@7f797815d8adceb1c412e7abefdd1ab4abc47a5f # v1.335.0
         with:
           ruby-version: '3.4'
           bundler-cache: true
       - run: bundle exec rspec
       - run: bundle exec rubocop
-
-  coordination-windows:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ruby/setup-ruby@7f797815d8adceb1c412e7abefdd1ab4abc47a5f # v1.335.0
-        with:
-          ruby-version: '3.4'
-          bundler-cache: true
-      - run: bundle exec rspec spec/eocoordination
 
   build:
     runs-on: ubuntu-latest
@@ -37,8 +34,6 @@ jobs:
       # Each part on its own, so a syntax error names the file it is in.
       - run: ruby -c scripts/eohunter.lic
       - run: for f in scripts/eohunter/*.rb; do ruby -c "$f" > /dev/null || exit 1; done
-      - run: ruby -c scripts/libeocoordination.lic
-      - run: for f in scripts/eocoordination/*.rb; do ruby -c "$f" > /dev/null || exit 1; done
       - run: bundle exec rake gem
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

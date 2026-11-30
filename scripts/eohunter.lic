@@ -181,6 +181,10 @@ require 'drb'
 # The Lich floor in the header (required: Lich >= ...), enforced; Lich
 # explains and stops the script when it is older.
 Script.require_lich_version!
+# libeo: the e-scripts' shared library (Cleanse's tables, disarms, traps;
+# coordination). Loaded again when the session holds an older one.
+Script.loadlib('libeo') unless defined?(::EO::VERSION) && Gem::Version.new(::EO::VERSION) >= Gem::Version.new('0.62.5')
+EO.require('0.62.5')
 load File.join(SCRIPT_DIR, 'eohunter', 'engine.rb')
 
 # The script's own glue: wires a bigshot profile to the engine, reports
@@ -199,7 +203,7 @@ module EOHunter
   RALLY_TIMEOUT = 60 # bigshot head 9897
   # Seconds between rally whispers (bigshot head 9899).
   RALLY_EVERY = 3 # bigshot head 9899
-  # Independently distributed coordination-library API consumed by strict mode.
+  # The libeo version whose EO::Coordination strict mode is built against.
   COORDINATION_LIBRARY_VERSION = E::Coordination::LIBRARY_VERSION
   # The leader's rally whisper, capturing the DRb uri.
   RALLY_LINE = %r{eohunter rallying at (druby://[^\s"<]+?)\.?["<]}i
@@ -337,11 +341,11 @@ module EOHunter
   # Ordinary solo and legacy group hunts retain their existing dependencies.
   # @return [Module] EO::Coordination
   def self.load_coordination_library
-    Script.loadlib('libeocoordination') unless defined?(::EO::Coordination::ParserProjection)
-    ::EO::Coordination.require_version(COORDINATION_LIBRARY_VERSION)
+    Script.loadlib('libeo') unless defined?(::EO::Coordination::ParserProjection) && defined?(::EO::VERSION) && Gem::Version.new(::EO::VERSION) >= Gem::Version.new(COORDINATION_LIBRARY_VERSION)
+    ::EO.require(COORDINATION_LIBRARY_VERSION)
     ::EO::Coordination
   rescue StandardError => e
-    raise ArgumentError, "strict coordination requires libeocoordination #{COORDINATION_LIBRARY_VERSION}: #{e.message}"
+    raise ArgumentError, "strict coordination requires libeo #{COORDINATION_LIBRARY_VERSION}: #{e.message}"
   end
 
   # Where this character's profile lives: the hunt ;eohunter setup saved,
@@ -804,7 +808,7 @@ module EOHunter
     end
   end
 
-  # Install libeocoordination's passive parser projection. It composes Lich's
+  # Install libeo's passive coordination parser projection. It composes Lich's
   # existing SocketReadHook and DownstreamHook and supplies only a version fence
   # around existing World policy; the publication never decides movement.
   #

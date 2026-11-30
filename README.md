@@ -7,7 +7,8 @@ as one of its behaviors.
 
 ## Installing
 
-eohunter needs Lich 5.22.0 or later. It installs as a Ruby gem that copies
+eohunter needs Lich 5.22.0 or later and libeo 0.62.5, the e-scripts' shared
+library (installed on its own, with `;lich5-update --update-gem=elanthia-online/libeo`). It installs as a Ruby gem that copies
 the scripts into Lich. Download `eohunter-<version>.gem` from the latest
 [GitHub release](https://github.com/elanthia-online/eohunter/releases),
 then, from the folder it is in:
@@ -90,10 +91,12 @@ their own configured `fried` threshold brings the group home. Set it to
 `Skooshii` or `Skooshii, Calvix`. Named matching is case-insensitive.
 Non-mind rest reasons still return immediately regardless of this setting.
 
-The `deader` setting stops for dead players during the hunting phase. Unrelated
+The `deader` setting pauses the script for dead players during the hunting phase,
+as bigshot does; `;unpause eohunter` goes on, and it pauses again while the player
+is still dead. Unrelated
 corpses do not stop preparation, travel to/from the hunt, or resting; this lets
 a hunter depart from a town square where players are being raised. The separate
-`group_deader` setting still stops the leader for a dead group member during
+`group_deader` setting still pauses the leader for a dead group member during
 those phases.
 
 ## LAB-controlled trial campaigns
@@ -138,8 +141,8 @@ verified offline; renewed live acceptance against this combination is pending.
 
 ## The coordination library
 
-`libeocoordination.lic` and `scripts/eocoordination/` are a separate script
-library, installed alongside eohunter. It lets independent Lich sessions on
+The coordination library is part of libeo (`EO::Coordination`, in
+`scripts/eo/coordination/`), installed with libeo. It lets independent Lich sessions on
 one machine share read-only snapshots of each character's state and send
 each other acknowledged requests, without moving them into one Ruby
 process. Loading it starts nothing; the script using it owns every session
@@ -147,11 +150,10 @@ and decides what to do with what it hears. eohunter uses it only for
 [strict group movement](docs/guides/strict-group-movement.md) and the
 safe-room hold.
 
-It is kept apart from `scripts/eohunter/` so another multi-character script
-can use it without eohunter, and it has its own version (checked with
-`EO::Coordination.require_version`). The library file sits at the top of
-`scripts/` because that is where `Script.loadlib` looks. See
-[the coordination library](docs/guides/coordination-library.md).
+It lives in libeo so another multi-character script can use it without
+eohunter, under libeo's one version gate (`EO.require`). An eohunter
+upgrade removes the `libeocoordination.lic` older versions installed. See
+libeo's [coordination guide](https://github.com/elanthia-online/libeo/blob/main/docs/coordination-library.md).
 
 ## How it works
 
@@ -271,7 +273,7 @@ line reference.
 - [Contributing](docs/guides/contributing.md): the flow, the conventions, review
 - [Core dependencies](docs/guides/core-dependencies.md): what the engine uses from Lich, and the lich-5 PRs it came from
 - [Strict group movement](docs/guides/strict-group-movement.md): the opt-in group movement over the coordination library
-- [The coordination library](docs/guides/coordination-library.md): `libeocoordination`, its pieces and how a script uses it
+- [The coordination library](https://github.com/elanthia-online/libeo/blob/main/docs/coordination-library.md): `EO::Coordination` in libeo, its pieces and how a script uses it
 
 ## Building the gem
 

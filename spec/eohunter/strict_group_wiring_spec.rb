@@ -30,7 +30,7 @@ RSpec.describe 'strict movement entrypoint wiring' do
     projection_class = Class.new
     allow(projection_class).to receive(:new).and_return(@projection)
     stub_const('EO::Coordination::ParserProjection', projection_class)
-    allow(EO::Coordination).to receive(:require_version).and_return(true)
+    allow(EO).to receive(:require).and_return(true)
     allow(Script).to receive(:loadlib)
     allow(Script).to receive(:current).and_return(owner)
     allow(Script).to receive(:list).and_return([owner])

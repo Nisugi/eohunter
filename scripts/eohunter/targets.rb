@@ -105,7 +105,7 @@ module EO::Engine
     # every other creature word (the web, the nest, the spirit).
     #
     # @ecleanse settle_room 1505
-    APPENDAGE_NOUNS = /^(?:arm|appendage|claw|limb|pincer|tentacle)s?$|^(?:palpus|palpi)$/i
+    APPENDAGE_NOUNS = ::EO::Wander::APPENDAGE
 
     # bigshot: the ASSESS adjectives that name a boon ability.
     #

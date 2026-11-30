@@ -11,6 +11,7 @@ AllCops:
   Exclude:
     - 'dist/**/*'
     - 'vendor/**/*'
+    - 'libeo/**/*' # CI checks libeo out here for the specs
 
 Layout/ClosingHeredocIndentation:
   Enabled: false

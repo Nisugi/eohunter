@@ -4,9 +4,8 @@
 report and movement predicate through an explicitly supplied `EO::Coordination`
 session. Loading the engine does not create a session, listener, observer, or
 adapter. No profile key or command-line mode enables it. This is programmatic
-pilot wiring for the separate `libeocoordination` library
-(`scripts/libeocoordination.lic`, built from this repository; see
-[the coordination library](coordination-library.md)).
+pilot wiring for libeo's coordination library (`EO::Coordination`; see
+libeo's [coordination guide](https://github.com/elanthia-online/libeo/blob/main/docs/coordination-library.md)).
 The library supplies session identity, publication and bounded loopback reads;
 the adapter owns only the existing Hunter policy projection.
 
@@ -32,7 +31,7 @@ If an existing policy callback can do those things, it is unsuitable for this
 read-only pilot.
 
 An illustrative explicit attachment, after explicitly loading compatible
-`libeocoordination` 0.1.0 and constructing an enabled `EO::Coordination::Session`
+libeo 0.62.5 and constructing an enabled `EO::Coordination::Session`
 session and an existing engine, is:
 
 ```ruby
@@ -117,9 +116,7 @@ live-game acceptance or movement migration is claimed by this adapter.
 
 The optional `spec/eohunter/coordination_integration_spec.rb` uses the actual
 paired `EO::Coordination::Session`, library loopback transport and `Client`,
-with the real engine callback and `Group.report` over a fake World. Run it by
-setting `EO_COORDINATION_ROOT` to this repository's `scripts` directory
-when invoking RSpec. It
+with the real engine callback and `Group.report` over a fake World, loading
+libeo from a checkout beside this one or from `LIBEO_DIR`. It
 checks that unknown observations survive transport, pings cannot freshen a
-stopped owner, and reconnect fences prior readers. Without that environment
-variable those examples are pending; ordinary Hunter specs do not need it.
+stopped owner, and reconnect fences prior readers.

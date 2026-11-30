@@ -75,4 +75,15 @@ end
 def waitrt?(**) = false unless respond_to?(:waitrt?, true)
 def waitcastrt?(**) = false unless respond_to?(:waitcastrt?, true)
 
+# Lich's per-character variables; Cleanse keeps the unrecovered disarms
+# there (libeo's EO::Cleanse::Disarms).
+UserVars = Struct.new(:last_disarm).new(nil) unless defined?(UserVars)
+
+# libeo, which eohunter.lic loads with Script.loadlib: its own repo, found
+# beside this one or at LIBEO_DIR.
+LIBEO_DIR = ENV.fetch('LIBEO_DIR', File.expand_path('../../../libeo', __dir__)) unless defined?(LIBEO_DIR)
+%w[version travel/travel command casting travel/wander cleanse/tables cleanse/hazards cleanse/disarms cleanse/traps].each do |part|
+  load File.join(LIBEO_DIR, 'scripts', 'eo', "#{part}.rb")
+end unless defined?(EO::Cleanse::Disarms)
+
 load File.expand_path('../../scripts/eohunter/engine.rb', __dir__) unless defined?(EO::Engine::Engine)

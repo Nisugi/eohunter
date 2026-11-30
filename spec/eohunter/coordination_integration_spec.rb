@@ -3,11 +3,9 @@
 require_relative 'engine_helper'
 require_relative 'support/fake_world'
 
-RSpec.describe 'EOHunter with the opt-in libeocoordination library' do
+RSpec.describe 'EOHunter with the opt-in coordination library (libeo)' do
   before(:context) do
-    root = ENV['EO_COORDINATION_ROOT']
-    skip 'set EO_COORDINATION_ROOT to the libeocoordination scripts directory' if root.nil? || root.empty?
-    require File.join(File.expand_path(root), 'eocoordination/protocol')
+    require File.join(LIBEO_DIR, 'scripts', 'eo', 'coordination', 'protocol')
   end
 
   let(:clock) { [100.0] }

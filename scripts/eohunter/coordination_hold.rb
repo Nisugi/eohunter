@@ -4,9 +4,9 @@ module EO::Engine
   # Opt-in coordination adapters; loading them never starts a listener.
   module Coordination
     # Independently distributed coordination-library API required by adapters.
-    LIBRARY_VERSION = '0.1.0'.freeze
+    LIBRARY_VERSION = '0.62.5'.freeze
 
-    # Safe-room hold/release policy over libeocoordination's generic operations
+    # Safe-room hold/release policy over libeo's generic coordination operations
     # interface. The library owns delivery, identity, replay and receipts; this
     # adapter alone decides when EOHunter may pause or resume.
     class HoldPilot
@@ -91,16 +91,13 @@ module EO::Engine
       private
 
       def native_operations
-        available = defined?(::EO::Coordination::Operations::Grant) && ::EO::Coordination.respond_to?(:require_version)
-        Script.loadlib('libeocoordination') unless available
-        if defined?(::EO::Coordination::Operations::Grant)
-          ::EO::Coordination.require_version(LIBRARY_VERSION)
-          return ::EO::Coordination::Operations
-        end
+        Script.loadlib('libeo') unless defined?(::EO::Coordination::Operations::Grant) && defined?(::EO::VERSION) && Gem::Version.new(::EO::VERSION) >= Gem::Version.new(LIBRARY_VERSION)
+        raise ArgumentError, 'load libeo first' unless defined?(::EO::Coordination::Operations::Grant)
 
-        raise ArgumentError, 'load libeocoordination first'
+        ::EO.require(LIBRARY_VERSION)
+        ::EO::Coordination::Operations
       rescue StandardError => e
-        raise ArgumentError, "load compatible libeocoordination #{LIBRARY_VERSION}: #{e.message}"
+        raise ArgumentError, "load compatible libeo #{LIBRARY_VERSION}: #{e.message}"
       end
 
       # The start callback only rechecks local policy and applies work already

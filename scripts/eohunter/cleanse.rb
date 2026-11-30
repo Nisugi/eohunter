@@ -56,7 +56,7 @@ module EO::Engine
       # disarm records by key, the room a hive trap was seen in, and the
       # sanctum creature's noun.
       #
-      # @return [Array<Hash>, Array<String>, Hash{Integer => Hash}, Integer, String, nil]
+      # @return [Array<Hash>, EO::Cleanse::BadTargets, Hash{Integer => Hash}, Integer, String, nil]
       attr_reader :queue, :bad_targets, :recover, :hive_trap_room, :creature
       # The next disarm record key, and when a group member last got
       # Troubadour's Rally.
@@ -72,7 +72,7 @@ module EO::Engine
 
       def initialize
         @queue = []
-        @bad_targets = []
+        @bad_targets = ::EO::Cleanse::BadTargets.new(CAPPED)
         @recover = {}
         @recover_seq = 0
         @hive_trap_room = nil
@@ -89,15 +89,14 @@ module EO::Engine
       # @param id [Integer, String]
       # @return [void]
       def bad_target!(id)
-        @bad_targets << id.to_s
-        @bad_targets.shift while @bad_targets.size > CAPPED
+        @bad_targets << id
       end
 
       # The game refused to TARGET this id before.
       #
       # @param id [Integer, String]
       # @return [Boolean]
-      def bad_target?(id) = @bad_targets.include?(id.to_s)
+      def bad_target?(id) = @bad_targets.include?(id)
 
       # Queue a line event once; a duplicate already waiting is dropped.
       #
@@ -130,78 +129,52 @@ module EO::Engine
       # @param hands [#right, #left] the hands at that moment
       # @param room_id [Integer, nil] where it happened
       # @param room_title [String, nil]
+      # @param track [Boolean] save it on libeo's list of unrecovered
+      #   disarms (UserVars, shared with ecleanse), so a restart or death
+      #   does not lose it; not for what RECOVER ITEM cannot get back
       # @return [Integer] the record's key, for the queued event
-      def record_disarm(noun, hands, room_id, room_title)
+      def record_disarm(noun, hands, room_id, room_title, track: false)
         known = [hands.right, hands.left].map { |h| h&.id }.reject { |id| id.nil? || id.to_s.empty? }.map(&:to_s)
+        disarm_id = track ? ::EO::Cleanse::Disarms.add(noun, room_id: room_id, title: room_title) : nil
         key = @recover_seq
         @recover_seq += 1
-        @recover[key] = { noun: noun, known_ids: known, room_id: room_id, title: room_title }
+        @recover[key] = { noun: noun, known_ids: known, room_id: room_id, title: room_title, disarm_id: disarm_id }
         key
       end
     end
 
-    # The debuffs the dispel clears, as one pattern over the debuff names.
-    DEBUFFS = /Confusion|Vertigo|Sounds|Thought Lash|Mindwipe|Pious Trial|Powersink/
-    # The same debuffs, one name per cast (remove_magical 1337).
-    DISPELLABLE = ['Confusion', 'Vertigo', 'Sounds', 'Thought Lash', 'Mindwipe', 'Pious Trial', 'Powersink'].freeze
-    # The loot names that are a magic globe to dispel (avoid_globe 716).
-    MAGIC_GLOBES = /silvery blue globe|spiraling ghostly rift|chaotic spatial anomaly/i
-    # The loot name that is a runestone to break (avoid_runestone 748).
-    RUNESTONES = /pale hovering runestone/i
-    # Clouds the dispel does not answer; the acidic mist takes the breeze.
-    INVALID_CLOUDS = ['cloud of acidic mist', 'cloud of thick ethereal fog'].freeze
-    # The Wounds keys the Sigil of Determination is worth casting for.
-    INJURY_LOCATIONS = %w[leftHand rightHand leftArm rightArm leftEye rightEye nsys head].freeze
-    # Every answer TARGET gives to a hazard, accepted or refused.
-    TARGET_ANSWERS = Regexp.union(
-      /^You can only target creatures, players, and creature-created hazards\.$/,
-      /^Usage:  TARGET \{player\|creature\|hazard\}$/,
-      /^You are now targeting .+\.$/,
-      /^You are unable to discern the origin of .+\.$/,
-      /^You discern that you are the origin of .+ and decide against targeting yourself\.$/,
-      /^Suspecting that .+ is the origin of .+, you turn your attention towards \w+!$/
-    )
-    # The one TARGET answer that means the hazard is now targeted.
-    TARGET_OK = /^Suspecting that .+ is the origin of .+, you turn your attention towards \w+!$/
+    # ecleanse's tables, from libeo (EO::Cleanse): the debuffs a dispel
+    # clears, the hazards by name, the wounds the sigil helps, TARGET's
+    # answers.
+    DEBUFFS = ::EO::Cleanse::DEBUFFS
+    DISPELLABLE = ::EO::Cleanse::DISPELLABLE
+    MAGIC_GLOBES = ::EO::Cleanse::MAGIC_GLOBES
+    UNTARGETABLE_GLOBES = ::EO::Cleanse::UNTARGETABLE_GLOBES
+    RUNESTONES = ::EO::Cleanse::RUNESTONES
+    INVALID_CLOUDS = ::EO::Cleanse::INVALID_CLOUDS
+    INJURY_LOCATIONS = ::EO::Cleanse::INJURY_LOCATIONS
+    TARGET_ANSWERS = ::EO::Cleanse::TARGET_ANSWERS
+    TARGET_OK = ::EO::Cleanse::TARGET_OK
 
-    # Which spell this character has for each job (Data 224-228).
+    # Which spell this character has for each job: libeo's preference
+    # lists (EO::Cleanse::SPELLS), read through the world.
     module Spells
       module_function
 
-      # The first spell in +nums+ the character knows, in that order.
+      # The first spell for +job+ the character knows, in preference order.
       #
       # @param world [World]
-      # @param nums [Array<Integer>] spell numbers, preferred first
+      # @param job [Symbol] an EO::Cleanse::SPELLS key
       # @return [Object, nil] the Spell, or nil when none is known
-      def first_known(world, nums)
-        nums.map { |n| world.spell[n] }.compact.find(&:known?)
+      def known(world, job)
+        ::EO::Cleanse::SPELLS.fetch(job).map { |n| world.spell[n] }.compact.find(&:known?)
       end
 
-      # 113 for disease.
-      #
-      # @param world [World]
-      # @return [Object, nil]
-      def disease(world) = first_known(world, [113])
-      # 114 for poison.
-      #
-      # @param world [World]
-      # @return [Object, nil]
-      def poison(world) = first_known(world, [114])
-      # 417, 1218 or 119 for a dispel.
-      #
-      # @param world [World]
-      # @return [Object, nil]
-      def dispel(world) = first_known(world, [417, 1218, 119])
-      # 209 or a dispel for a web.
-      #
-      # @param world [World]
-      # @return [Object, nil]
-      def webs(world) = first_known(world, [209, 417, 1218, 119])
-      # 912 or 612 for the acidic mist.
-      #
-      # @param world [World]
-      # @return [Object, nil]
-      def breeze(world) = first_known(world, [912, 612])
+      def disease(world) = known(world, :disease)
+      def poison(world) = known(world, :poison)
+      def dispel(world) = known(world, :dispel)
+      def webs(world) = known(world, :webs)
+      def breeze(world) = known(world, :breeze)
     end
 
     # Whether our wounds and scars allow a cast: Lich's
@@ -247,30 +220,26 @@ module EO::Engine
       # @param world [World]
       # @param state [State]
       # @return [Object, nil] the loot object, or nil
-      def cloud(world, state)
-        loot = Array(world.room.loot)
-        found = loot.find { |l| l.name.to_s =~ /cloud/i && !INVALID_CLOUDS.include?(l.name.to_s) && l.type.to_s !~ /\bgem\b/i && !state.bad_target?(l.id) }
-        found || (Spells.breeze(world) && loot.find { |l| l.name.to_s == 'cloud of acidic mist' && !state.bad_target?(l.id) })
-      end
+      def cloud(world, state) = ::EO::Cleanse::Hazards.find(:cloud, Array(world.room.loot), state.bad_targets, breeze: !Spells.breeze(world).nil?)
 
       # A magic globe here, not yet refused.
       #
       # @param world [World]
       # @param state [State]
       # @return [Object, nil] the loot object, or nil
-      def globe(world, state) = Array(world.room.loot).find { |l| l.name.to_s =~ MAGIC_GLOBES && !state.bad_target?(l.id) }
+      def globe(world, state) = ::EO::Cleanse::Hazards.find(:globe, Array(world.room.loot), state.bad_targets)
       # A runestone here, not yet refused.
       #
       # @param world [World]
       # @param state [State]
       # @return [Object, nil] the loot object, or nil
-      def runestone(world, state) = Array(world.room.loot).find { |l| l.name.to_s =~ RUNESTONES && !state.bad_target?(l.id) }
+      def runestone(world, state) = ::EO::Cleanse::Hazards.find(:runestone, Array(world.room.loot), state.bad_targets)
       # A web here (by noun), not yet refused.
       #
       # @param world [World]
       # @param state [State]
       # @return [Object, nil] the loot object, or nil
-      def web(world, state) = Array(world.room.loot).find { |l| l.noun.to_s =~ /web/i && !state.bad_target?(l.id) }
+      def web(world, state) = ::EO::Cleanse::Hazards.find(:web, Array(world.room.loot), state.bad_targets)
 
       # Lich's CMan.available?: known, affordable at the table's stamina
       # (7, where ecleanse guessed 10), off cooldown, not overexerted.
@@ -394,7 +363,7 @@ module EO::Engine
       # @param cloud [Object, nil] the cloud in question, nil for a globe
       # @return [Boolean, Object, nil] truthy when a means exists
       def hazard_means?(world, policy, cloud)
-        return Spells.breeze(world) && Casting.able?(world, policy) if cloud && cloud.name.to_s == 'cloud of acidic mist'
+        return Spells.breeze(world) && Casting.able?(world, policy) if cloud && cloud.name.to_s == ::EO::Cleanse::ACID_MIST
 
         (Spells.dispel(world) && Casting.able?(world, policy)) || can_cleave?(world) || can_thieve?(world)
       end
@@ -1061,10 +1030,10 @@ module EO::Engine
       # @return [Actions::Result] success with :breeze, :dispelled or
       #   :cleaved; failed with :untargetable, :no_means or :unaffordable
       def perform
-        acid = @kind == :cloud && @object.name.to_s == 'cloud of acidic mist'
+        acid = @kind == :cloud && @object.name.to_s == ::EO::Cleanse::ACID_MIST
         spell = @kind == :web ? Cleanse::Spells.webs(@world) : Cleanse::Spells.dispel(@world)
         able = Cleanse::Casting.able?(@world, @policy)
-        unless acid || (@object.name.to_s =~ /silvery blue globe|spiraling ghostly rift/)
+        unless acid || (@object.name.to_s =~ Cleanse::UNTARGETABLE_GLOBES)
           unless target_hazard(@object)
             @state.bad_target!(@object.id)
             return Result.new(status: :failed, reason: :untargetable)
@@ -1271,9 +1240,9 @@ module EO::Engine
       include CleanseHelpers
 
       # RECOVER ITEM tries before giving up.
-      SEARCHES = 10
-      # The game's answers to RECOVER ITEM.
-      RECOVER_ANSWERS = /<dialogData|You spy|You continue to intently search the area|In order to recover something|You find nothing recoverable|You're not in any condition to be searching around/
+      SEARCHES = ::EO::Cleanse::Disarms::SEARCHES
+      # The game's answers to RECOVER ITEM (libeo's).
+      RECOVER_ANSWERS = ::EO::Cleanse::Disarms::RECOVER_ANSWERS
 
       # The trip back to the disarm room is the behavior's (a Travel trip
       # before this action runs); here we are in place.
@@ -1308,6 +1277,7 @@ module EO::Engine
         settle_rt
         stops = cast_213_1011
         if me.spell_active?(218) && servant_recover?
+          disarms.remove(@record[:disarm_id])
           stops.each { |n| send_through_ladder("stop #{n}") }
           return Result.new(status: :success, reason: :servant)
         end
@@ -1324,6 +1294,7 @@ module EO::Engine
           settle_rt
           sleep 0.25 until recovered?(known, noun) || clock_now > deadline || interrupted?
           recovered = recovered?(known, noun)
+          disarms.remove(@record[:disarm_id]) if recovered
         end
         unless recovered
           send_through_ladder('stow all')
@@ -1341,8 +1312,18 @@ module EO::Engine
             kneel
             settle_rt
             lines = command_lines('recover item', RECOVER_ANSWERS)
-            if lines.any? { |l| l =~ /You spy (?:an|a) (?:.*) and recover it!/ } || recovered?(known, noun)
+            # RECOVER ITEM picks up whatever is lost here: an earlier disarm
+            # is not the one looked for, so the search goes on (ecleanse 2.3.7).
+            found = disarms.spied_item(lines)
+            if found && !disarms.same_item?(found, noun)
+              disarms.remove_found(found, room_id)
+            elsif found || recovered?(known, noun)
+              disarms.remove(@record[:disarm_id])
               recovered = true
+              break
+            end
+            if lines.any? { |l| l =~ /You find nothing recoverable/ } && @world.room.id == room_id
+              disarms.remove_room(room_id, @record[:disarm_id])
               break
             end
             if lines.any? { |l| l =~ /You're not in any condition to be searching around/ }
@@ -1363,6 +1344,8 @@ module EO::Engine
       end
 
       private
+
+      def disarms = ::EO::Cleanse::Disarms
 
       def cast_213_1011
         stops = []
@@ -1433,9 +1416,9 @@ module EO::Engine
         nil
       end
 
-      # Util.get_command: the command's lines, re-sent through roundtime
+      # The command's lines, sent again after a roundtime refusal (libeo's EO.command)
       def command_lines(command, regex)
-        ::Lich::Util.issue_command(command, Regexp.union(regex, /(?:\.\.\.wait) (\d+) [Ss]ec(?:onds)?\./), timeout: 5)
+        ::EO.command(command, regex, timeout: 5)
       rescue StandardError
         []
       end
@@ -1566,13 +1549,12 @@ module EO::Engine
       include CleanseHelpers
 
       # SEARCHes, and DISARMs, before giving up.
-      ATTEMPTS = 3
+      ATTEMPTS = ::EO::Cleanse::Traps::ATTEMPTS
       # Seconds allowed for the searches, and again for the disarms.
-      DEADLINE = 20
-      # The game's answers to SEARCH.
-      SEARCH = /d100: |You don't find anything of interest here|You can't see well enough to search around/
-      # The game's answers to DISARM APPARATUS.
-      DISARM = /d100: |You want to disarm what\?|You can't see well enough/
+      DEADLINE = ::EO::Cleanse::Traps::DEADLINE
+      # The game's answers to SEARCH and to DISARM APPARATUS (libeo's).
+      SEARCH = ::EO::Cleanse::Traps::SEARCH
+      DISARM = ::EO::Cleanse::Traps::DISARM
 
       # @param world [World]
       # @param kind [Symbol] :apparatus (search, then disarm) or :ground
@@ -1614,7 +1596,7 @@ module EO::Engine
             break if lines.any? { |l| l =~ /Success!|You want to disarm what\?/ }
           end
         end
-        @state.hive_trap_room = nil unless %i[moved muckled].include?(result)
+        @state.hive_trap_room = nil unless ::EO::Cleanse::Traps.retry?(result)
         settle_rt
         Result.new(status: :success, reason: result)
       end
@@ -1638,8 +1620,9 @@ module EO::Engine
         :exhausted
       end
 
+      # The command's lines, sent again after a roundtime refusal (libeo's EO.command)
       def command_lines(command, regex)
-        ::Lich::Util.issue_command(command, Regexp.union(regex, /(?:\.\.\.wait) (\d+) [Ss]ec(?:onds)?\./), timeout: 5)
+        ::EO.command(command, regex, timeout: 5)
       rescue StandardError
         []
       end
@@ -1652,7 +1635,7 @@ module EO::Engine
       include CleanseHelpers
 
       # The line that ends the wait.
-      RASH_GONE = /You no longer feel so defenseless and the rash seems to disappear\./
+      RASH_GONE = ::EO::Cleanse::Traps::RASH_GONE
 
       # Where to wait it out: a room id, a map tag, or nil for none.
       #
@@ -1712,7 +1695,7 @@ module EO::Engine
       include CleanseHelpers
 
       # The Sanctum vat room's server uid (ecleanse use_vat 1587).
-      VAT_UID = 4216054
+      VAT_UID = ::EO::Cleanse::Traps::VAT_UID
 
       # The vat room's map id, or nil when the map does not know it.
       #
@@ -1994,6 +1977,8 @@ module EO::Engine
         when :recover
           record = @state.recover.delete(event[:key])
           return nil unless record
+          # turned up while searching for another disarm
+          return nil if record[:disarm_id] && !::EO::Cleanse::Disarms.tracked?(record[:disarm_id])
 
           start_job(world, name: :recover, dest: record[:room_id], home: nil) { |w| Actions::CleanseRecover.new(w, record: record, policy: p).call }
         when :telekinetic_recover
@@ -2027,7 +2012,7 @@ module EO::Engine
         Events.on(:disarm_seen) do |e|
           next unless policy.recover_disarmed
 
-          key = state.record_disarm(e.data[:noun], e.data[:hands], e.data[:room_id], e.data[:title])
+          key = state.record_disarm(e.data[:noun], e.data[:hands], e.data[:room_id], e.data[:title], track: e.data[:kind] == :recover)
           state.enqueue(event: e.data[:kind], key: key)
         end
         Events.on(:sanctum_transform) { |e| state.creature = e.data[:noun]; state.enqueue(event: :sanctum_recover) }

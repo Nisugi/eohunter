@@ -16,7 +16,7 @@ Counts, an inferred roster and `lan` are not accepted for strict leaders. A
 strict follower rejects a legacy leader and non-loopback endpoints. Both sides
 need this build and native `Script#with_execution_guard` support; strict
 admission refuses when that capability is missing. Strict mode also loads the
-separate `libeocoordination` library and explicitly installs
+coordination library from libeo and explicitly installs
 its passive parser projection; existing profiles never install it.
 The existing transport assumes cooperating local processes; these checks are
 safety and replay controls, not a sandbox against hostile code running under
@@ -82,6 +82,6 @@ Run the normal suite with `bundle exec rspec`. Protocol, behavior, profile and
 two-process DRb fixtures are included. Native execution-guard tests additionally
 require `LICH_EXECUTION_GUARD_ROOT` pointing to a reviewed Lich tree containing
 `lib/common/script_execution_guard.rb` and the matching Script methods. They
-are explicitly pending without that dependency. Set `EO_COORDINATION_ROOT` to
-the installed library's `scripts` directory when running the coordination hold
-integration specs from a source checkout.
+are explicitly pending without that dependency. The coordination hold
+integration specs load libeo from a checkout beside this one, or from
+`LIBEO_DIR`.
