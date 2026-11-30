@@ -182,8 +182,16 @@ require 'drb'
 # explains and stops the script when it is older.
 Script.require_lich_version!
 # libeo: the e-scripts' shared library (Cleanse's tables, disarms, traps;
-# coordination). Loaded again when the session holds an older one.
-Script.loadlib('libeo') unless defined?(::EO::VERSION) && Gem::Version.new(::EO::VERSION) >= Gem::Version.new('0.62.5')
+# coordination). It installs on its own, so say how when it is missing.
+begin
+  Script.loadlib('libeo')
+rescue LoadError => e
+  Lich::Messaging.msg('error', "eohunter needs libeo, the e-scripts' shared library (#{e.message}). " \
+                               'Install it with ;lich5-update --update-gem=elanthia-online/libeo')
+  exit
+end
+# Script.loadlib loads libeo once a session; a copy older than this script needs is run again
+Script.run('libeo') if Gem::Version.new(::EO::VERSION) < Gem::Version.new('0.62.5')
 EO.require('0.62.5')
 load File.join(SCRIPT_DIR, 'eohunter', 'engine.rb')
 
