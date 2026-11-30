@@ -1,16 +1,15 @@
 # Coordination hold/release pilot
 
-This adapter consumes the separate `libeocoordination` library
-(`scripts/libeocoordination.lic`, built from this repository; see
-[the coordination library](coordination-library.md)).
+This adapter consumes libeo's coordination library (`EO::Coordination`; see
+libeo's [coordination guide](https://github.com/elanthia-online/libeo/blob/main/docs/coordination-library.md)).
 It shares the read-only [coordination pilot](coordination.md)'s
 completed-tick hook, but does not require its adapter.
 
 The library owns bounded transport, pair identity, tickets, replay protection,
 capacity and receipts. EOHunter owns safe-room eligibility and local pause/resume
-policy. It needs library API 0.1.0; it does not depend on the closed Lich core
+policy. It needs libeo 0.62.5; it does not depend on the closed Lich core
 coordination proposal. The library's runtime integration requirements are in
-[the coordination library](coordination-library.md).
+the coordination guide.
 
 ## Scope and explicit setup
 
@@ -23,7 +22,7 @@ starts no child scripts.
 The caller creates a compatible `EO::Coordination::Session`, establishes its
 connection lifecycle, and supplies the exact peer identity, a dedicated control
 token, the designated safe room, and a local eligibility reader. The adapter
-loads `libeocoordination` on explicit construction if necessary and checks its
+loads libeo on explicit construction if necessary and checks its
 API version. The caller must invoke `start` and close the adapter in `ensure`
 on the engine owner thread. Admission can be revoked from another thread;
 only an owner turn can confirm local cleanup.
@@ -83,10 +82,10 @@ facts. Native Script still owns script lifetime and shutdown.
 
 ## Offline verification
 
-Point `EO_COORDINATION_ROOT` at this repository's `scripts` directory:
+The specs load libeo from a checkout beside this one, or from `LIBEO_DIR`:
 
 ```sh
-EO_COORDINATION_ROOT=/path/to/eohunter/scripts bundle exec rspec
+LIBEO_DIR=/path/to/libeo bundle exec rspec
 bundle exec rubocop
 bundle exec rake doc
 ```

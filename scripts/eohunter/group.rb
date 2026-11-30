@@ -116,7 +116,7 @@ module EO::Engine
       end
     end
 
-    # Version fence over libeocoordination's opt-in parser publication. It does not
+    # Version fence over libeo's opt-in coordination parser publication. It does not
     # decide policy: the caller runs its existing local predicate inside the
     # cut. A parser dispatch beginning or completing during that predicate
     # withdraws or replaces the publication and rejects the result.

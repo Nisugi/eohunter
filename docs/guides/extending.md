@@ -161,5 +161,5 @@ bundle exec rake doc               # the YARD site into doc/
 To try a change in the game, copy `scripts/eohunter.lic` and
 `scripts/eohunter/` into a Lich that has the core dependencies, or
 build the gem and `eohunter install` it (strict group movement and the
-hold adapter also load `libeocoordination.lic`). `;eohunter <profile> dry` loads
+hold adapter also load libeo's `EO::Coordination`). `;eohunter <profile> dry` loads
 everything without sending a command.

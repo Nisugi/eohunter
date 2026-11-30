@@ -203,7 +203,10 @@ RSpec.describe EO::Engine::Behaviors::Cleanse do
     allow_any_instance_of(EO::Engine::Actions::CleanseAffliction).to receive(:send_and_match).and_return(EO::Engine::Actions::Result.new(status: :success, line: 'ok'))
   end
 
-  after { EO::Engine::Events.reset! }
+  after do
+    EO::Engine::Events.reset!
+    UserVars.last_disarm = nil # the unrecovered disarms a recorded disarm saves
+  end
 
   it 'is priority 5 and casts the poison cure until it clears' do
     expect(cleanse.priority).to eq(5)
@@ -363,6 +366,19 @@ RSpec.describe EO::Engine::Behaviors::Cleanse do
       never.cancel!
       expect(never.job).to be_nil
     end
+  end
+
+  it 'saves a knocked-away weapon on the shared list, and skips its recovery once another search found it' do
+    me[:poisoned?] = false
+    cleanse
+    EO::Engine::Events.emit(:disarm_seen, kind: :recover, noun: 'katana', hands: hands, room_id: 1, title: 'Kobold Village')
+    saved = UserVars.last_disarm
+    expect(saved.map { |e| [e[:item], e[:room], e[:title]] }).to eq([['katana', 1, 'Kobold Village']])
+    EO::Cleanse::Disarms.remove(saved.first[:id])
+    expect(EO::Engine::Actions::CleanseRecover).not_to receive(:new)
+    expect(cleanse.tick(world)).to be_nil
+  ensure
+    UserVars.last_disarm = nil
   end
 
   it 'ignores a disarm when recovery is off' do
@@ -554,6 +570,30 @@ RSpec.describe EO::Engine::Actions::CleanseRecover do
     other = recover
     allow(other).to receive(:command_lines).and_return([])
     expect(other.call.reason).to eq(:not_recovered)
+  end
+
+  it 'keeps searching past an earlier disarm it picks up, dropping that one from the saved list' do
+    UserVars.last_disarm = [{ id: 'old', item: 'mace', room: 1 }, { id: 'new', item: 'katana', room: 1 }]
+    record[:disarm_id] = 'new'
+    action = recover
+    replies = [['You spy a heavy mace and recover it!'], ['You spy a katana and recover it!']]
+    allow(action).to receive(:command_lines) { replies.shift }
+    expect(action.call.reason).to eq(:recovered)
+    expect(sent.count('kneel')).to eq(1)
+    expect(UserVars.last_disarm).to eq([])
+  ensure
+    UserVars.last_disarm = nil
+  end
+
+  it 'stops when the room holds nothing to recover, and forgets the disarms saved there' do
+    UserVars.last_disarm = [{ id: 'new', item: 'katana', room: 1 }, { id: 'far', item: 'sword', room: 2 }]
+    record[:disarm_id] = 'new'
+    action = recover
+    allow(action).to receive(:command_lines).and_return(['You find nothing recoverable here.'])
+    expect(action.call.reason).to eq(:not_recovered)
+    expect(UserVars.last_disarm.map { |e| e[:id] }).to eq(['far'])
+  ensure
+    UserVars.last_disarm = nil
   end
 
   it 'stops and reports when unable to search' do

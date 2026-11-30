@@ -21,7 +21,7 @@ module EO::Engine
       # report_reader reuses Group.report with the owner's existing settings.
       # movement_reader reuses Group::Leader#movement_ready? when available.
       #
-      # @param publisher [#identity, #publish] opt-in libeocoordination session
+      # @param publisher [#identity, #publish] opt-in libeo coordination session
       # @param report_reader [#call] returns the existing Group::Report for World
       # @param movement_reader [#call, nil] existing local movement predicate
       # @param source_reader [#call, nil] native generation/version/age metadata

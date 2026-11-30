@@ -29,13 +29,12 @@ eohunter install
 ```
 
 `eohunter install` finds Lich (or takes `--lich-dir <path>`) and copies
-the script, its parts and the coordination library into `scripts/`. To
+the script and its parts into `scripts/`; install libeo the same way. To
 upgrade, `gem install` the newer `.gem` and run `eohunter install` again;
 `eohunter doctor` shows what is installed.
 
-From the parts: copy `scripts/eohunter.lic`, `scripts/eohunter/`,
-`scripts/libeocoordination.lic` and `scripts/eocoordination/` into Lich's
-`scripts/`.
+From the parts: copy `scripts/eohunter.lic` and `scripts/eohunter/` into
+Lich's `scripts/`, and libeo's `libeo.lic` and `eo/` beside them.
 
 ## Making a hunt with the editor
 

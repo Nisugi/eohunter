@@ -910,8 +910,7 @@ module EO::Engine
       # Fog module's, one blocking call confirmed on the room changing.
       def step_fog(world)
         @phase = after_fog
-        return nil if @policy.fog_return.to_i.zero?
-        return nil if @policy.fog_optional && @reason.to_s !~ /wounded|encumbered/
+        return nil unless ::EO.fog_wanted?(@policy.fog_return, optional: @policy.fog_optional, reason: @reason)
 
         if @policy.fog_return.to_i == CUSTOM_FOG
           @fog_start = world.room.uid

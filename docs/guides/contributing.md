@@ -76,6 +76,5 @@ bundle exec rake doc
 
 To test in the game, copy `scripts/eohunter.lic` and `scripts/eohunter/`
 into a Lich 5.22.0 or later, or build the gem and `eohunter install` it;
-strict group movement also needs `libeocoordination.lic` and
-`scripts/eocoordination/`. There is no way to run a hunt outside the game; the
+it needs libeo installed too (cleanse and strict group movement load it). There is no way to run a hunt outside the game; the
 specs are the offline check.

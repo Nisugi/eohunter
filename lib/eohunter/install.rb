@@ -17,7 +17,7 @@ module EOHunter
   # there. Player data under `data/` is never touched.
   module Install
     # The paths under `scripts/` that make up an install.
-    PAYLOAD = %w[eohunter.lic eohunter libeocoordination.lic eocoordination].freeze
+    PAYLOAD = %w[eohunter.lic eohunter].freeze
 
     # Where the manifest is kept, relative to Lich's `scripts/`.
     MANIFEST = File.join('eohunter', '.install-manifest.json')

@@ -40,12 +40,11 @@ RSpec.describe EOHunter::Install do
   end
 
   describe 'the payload the real gem carries' do
-    it 'is the script, the engine and setup parts, and the coordination library' do
+    it 'is the script and the engine and setup parts; the libraries are libeo' do
       files = described_class.payload_files
-      expect(files).to include('eohunter.lic', 'libeocoordination.lic', 'eohunter/engine.rb',
-                               'eohunter/setup/page.rb', 'eocoordination/protocol.rb')
-      expect(files).not_to include('libeo.lic')
-      expect(files.grep(/\A(?:eohunter|eocoordination)\/|\A(?:eohunter|libeocoordination)\.lic\z/)).to eq(files)
+      expect(files).to include('eohunter.lic', 'eohunter/engine.rb', 'eohunter/setup/page.rb')
+      expect(files).not_to include('libeo.lic', 'libeocoordination.lic')
+      expect(files.grep(%r{\Aeohunter/|\Aeohunter\.lic\z})).to eq(files)
     end
 
     it 'takes its version from the engine and its Lich requirement from the script header' do
@@ -104,6 +103,17 @@ RSpec.describe EOHunter::Install do
       expect(File).not_to exist(File.join(dir, 'scripts', 'eohunter', 'old.rb'))
       expect(File).to exist(File.join(dir, 'scripts', 'other.lic'))
       expect(described_class.manifest(dir)['version']).to eq('1.1.0')
+    end
+
+    it 'removes the coordination library an older eohunter installed, now that libeo carries it' do
+      dir = lich
+      stub_const("#{described_class}::PAYLOAD", %w[eohunter.lic eohunter libeocoordination.lic eocoordination])
+      described_class.install(dir, root: payload(version: '0.7.0'))
+      expect(File).to exist(File.join(dir, 'scripts', 'eocoordination', 'protocol.rb'))
+      stub_const("#{described_class}::PAYLOAD", %w[eohunter.lic eohunter])
+      result = described_class.install(dir, root: payload(version: '0.8.0'))
+      expect(result[:removed]).to match_array(%w[libeocoordination.lic eocoordination/protocol.rb])
+      expect(File).not_to exist(File.join(dir, 'scripts', 'eocoordination'))
     end
 
     it 'refuses a directory that is not a Lich install' do
