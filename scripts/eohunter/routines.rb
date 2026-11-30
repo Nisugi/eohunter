@@ -1122,7 +1122,7 @@ module EO::Engine
         return Result.new(status: :failed, reason: :not_prepared) unless me.prepared_spell.to_s == 'Assume Aspect' || me.effect_active?('Assume Aspect') || me.effect_active?('650')
 
         if !me.spell_active?("Aspect of the #{@aspect.capitalize} Cooldown") && (first || me.mana >= 25)
-          send_and_match("assume #{@aspect}", ASSUMED, timeout: 1)
+          assume!(@aspect)
           Result.new(status: :success, reason: :assumed)
         elsif @extra =~ /evoke/ && (first || me.mana >= 25)
           # bigshot returns bare here (cmd_assume 5651) and cast_signs moves
@@ -1131,7 +1131,7 @@ module EO::Engine
           # success it read as a done thing on every later tick.
           Result.new(status: :skipped, reason: :evoked)
         elsif second_aspect && !me.spell_active?("Aspect of the #{second_aspect.capitalize} Cooldown") && (first || me.mana >= 25)
-          send_and_match("assume #{second_aspect}", ASSUMED, timeout: 1)
+          assume!(second_aspect)
           Result.new(status: :success, reason: :assumed)
         elsif me.prepared_spell.to_s == 'Assume Aspect'
           send_through_ladder('cast') if s.affordable?
@@ -1142,6 +1142,16 @@ module EO::Engine
       end
 
       private
+
+      # ASSUME is cast like a spell: it waits out cast roundtime, the 650
+      # just evoked or cast included ("Wait 3 sec." otherwise).
+      def wait_cast_rt? = true
+
+      # @param aspect [String]
+      def assume!(aspect)
+        settle_rt
+        send_and_match("assume #{aspect}", ASSUMED, timeout: 1)
+      end
 
       # The routine's second word when it names another aspect. "evoke"
       # and a missing word are not aspects, so they name no cooldown
