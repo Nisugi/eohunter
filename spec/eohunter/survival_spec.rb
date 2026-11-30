@@ -48,6 +48,15 @@ RSpec.describe EO::Engine::Survival::Predicates do
     expect(described_class.to_pull(world, policy).map(&:noun)).to eq(['Bob'])
   end
 
+  it 'pulls a kneeling group member only when about to move, never a kneeling passer-by' do
+    room.players = [pc('Ann', 'kneeling'), pc('Bob', 'kneeling')]
+    room.targets = [OpenStruct.new(type: 'aggressive npc')]
+    expect(described_class.to_pull(world, policy)).to be_empty
+    expect(described_class.to_pull(world, policy, moving: true).map(&:noun)).to eq(['Bob'])
+    expect(described_class.group_member_down?(world)).to be false
+    expect(described_class.group_member_down?(world, kneeling: true)).to be true
+  end
+
   it 'sees a stunned group member' do
     expect(described_class.group_member_stunned?(world)).to be false
     room.players = [pc('Ann', 'stunned'), pc('Bob', 'webbed')]
@@ -117,7 +126,10 @@ RSpec.describe EO::Engine::Actions::Stand do
 end
 
 RSpec.describe EO::Engine::Behaviors::Survival do
-  let(:me) { OpenStruct.new(dead?: false, standing?: true, muckled?: false, webbed?: false, sleeping?: false, stunned?: false, in_rt?: false, in_cast_rt?: false) }
+  let(:me) do
+    OpenStruct.new(dead?: false, standing?: true, muckled?: false, webbed?: false, sleeping?: false, stunned?: false, in_rt?: false,
+                   in_cast_rt?: false, debuffs: []).tap { |m| m.define_singleton_method(:debuff_active?) { |name| m.debuffs.include?(name) } }
+  end
   let(:room) { OpenStruct.new(id: 1, title: '[Kobold Village]', players: [], targets: []) }
   let(:world) { OpenStruct.new(me: me, room: room, group_nouns: []) }
   let(:policy) { EO::Engine::Survival::Policy.new(deader: true) }
@@ -282,6 +294,111 @@ RSpec.describe EO::Engine::Behaviors::Survival do
     expect(EO::Engine::Actions::Pull).to receive(:new).with(world, player: room.players.first).and_return(pull)
     survival.wants_control?(world)
     survival.tick(world)
+  end
+
+  describe 'a pull the game refuses' do
+    let(:now) { [100.0] }
+    let(:asks) { {} }
+    let(:survival) { described_class.new(policy: policy, pull_requests: -> { asks }, clock: -> { now.first }) }
+    let(:refused) { EO::Engine::Actions::Result.new(status: :success, line: 'You are unable to pull Nisugi to his feet.') }
+    let(:pulled) { EO::Engine::Actions::Result.new(status: :success, line: 'You pull Nisugi to his feet.') }
+
+    before do
+      world.group_nouns = ['Nisugi']
+      room.players = [OpenStruct.new(noun: 'Nisugi', status: 'prone')]
+    end
+
+    def pull_with(result)
+      action = instance_double(EO::Engine::Actions::Pull, call: result)
+      allow(EO::Engine::Actions::Pull).to receive(:new).and_return(action)
+      survival.wants_control?(world)
+      survival.tick(world)
+    end
+
+    it 'stops pulling that player after our own refusal' do
+      pull_with(refused)
+      expect(survival.wants_control?(world)).to be false
+    end
+
+    it 'pulls again once they ask after the refusal' do
+      asks['Nisugi'] = 99.0
+      pull_with(refused)
+      expect(survival.wants_control?(world)).to be false # an ask from before the refusal
+      asks['Nisugi'] = 101.0
+      expect(survival.wants_control?(world)).to be true
+    end
+
+    it 'pulls normally on their next fall once they were up' do
+      pull_with(refused)
+      room.players = [OpenStruct.new(noun: 'Nisugi', status: '')]
+      survival.wants_control?(world)
+      room.players = [OpenStruct.new(noun: 'Nisugi', status: 'prone')]
+      expect(survival.wants_control?(world)).to be true
+    end
+
+    it 'keeps pulling after a pull that worked' do
+      pull_with(pulled)
+      expect(survival.wants_control?(world)).to be true
+    end
+
+    it 'leaves the others on the floor pulled' do
+      pull_with(refused)
+      room.players << OpenStruct.new(noun: 'Bob', status: 'prone')
+      world.group_nouns = %w[Nisugi Bob]
+      expect(survival.wants_control?(world)).to be true
+      expect(EO::Engine::Survival::Predicates.to_pull(world, policy, refused: ['Nisugi']).map(&:noun)).to eq(['Bob'])
+    end
+  end
+
+  describe '#pull_wanted' do
+    let(:now) { [100.0] }
+    let(:survival) { described_class.new(policy: policy, clock: -> { now.first }) }
+
+    before { me[:standing?] = false }
+
+    it 'asks while down and unable to stand, from when it began' do
+      me[:muckled?] = true
+      survival.wants_control?(world)
+      now[0] = 105.0
+      survival.wants_control?(world)
+      expect(survival.pull_wanted).to eq(100.0)
+    end
+
+    it 'does not ask when it can stand on its own' do
+      survival.wants_control?(world)
+      expect(survival.pull_wanted).to be_nil
+    end
+
+    it 'does not ask while rooted, and asks afresh when the root ends' do
+      me[:in_rt?] = true
+      me.debuffs = ['Rooted']
+      survival.wants_control?(world)
+      expect(survival.pull_wanted).to be_nil
+      now[0] = 110.0
+      me.debuffs = []
+      survival.wants_control?(world)
+      expect(survival.pull_wanted).to eq(110.0)
+    end
+
+    it 'takes a refused STAND as rooted before the debuff shows' do
+      stand = instance_double(EO::Engine::Actions::Stand,
+                              call: EO::Engine::Actions::Result.new(status: :failed, reason: :still_down,
+                                                                    line: "You don't seem to be able to move your legs to do that."))
+      allow(EO::Engine::Actions::Stand).to receive(:new).and_return(stand)
+      survival.wants_control?(world)
+      survival.tick(world)
+      me[:in_rt?] = true
+      survival.wants_control?(world)
+      expect(survival.pull_wanted).to be_nil
+    end
+
+    it 'stops asking once standing' do
+      me[:muckled?] = true
+      survival.wants_control?(world)
+      me[:standing?] = true
+      survival.wants_control?(world)
+      expect(survival.pull_wanted).to be_nil
+    end
   end
 
   it 'tracks rooted from the watch and clears it on a new room' do

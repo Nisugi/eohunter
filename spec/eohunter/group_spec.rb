@@ -215,7 +215,7 @@ RSpec.describe EO::Engine::Group::Leader do
   # is pinned so a change to it is a deliberate one.
   it 'keeps the Report layout pinned' do
     expect(EO::Engine::Group::Report.members).to eq(%i[name room rt hidden sneaky looting rest_prep_done rest_reason
-                                                       not_hunting_reason encumbrance_left wounded bounty aid at])
+                                                       not_hunting_reason encumbrance_left wounded bounty aid pull_wanted at])
     old = Marshal.load(Marshal.dump(report('Bob', rest_prep_done: true)))
     hub.report('Bob', old)
     hub.report('Ann', report('Ann', rest_prep_done: true))
@@ -284,6 +284,16 @@ RSpec.describe EO::Engine::Group::Leader do
     leader.order(:attack, room: 1)
     expect(hub.take_orders('Bob').map(&:type)).to eq([:attack])
     expect(hub.take_orders('Ann').map(&:type)).to eq([:attack])
+  end
+
+  it 'publishes who asks to be pulled: its own ask and the followers' do
+    hub.report('Bob', report('Bob', pull_wanted: 12.0))
+    hub.report('Ann', report('Ann'))
+    leader.publish(world, phase: :hunting, pull_wanted: 10.0)
+    expect(hub.leader_state[:pull_wanted]).to eq('Lead' => 10.0, 'Bob' => 12.0)
+    expect(leader.pull_requests).to eq('Lead' => 10.0, 'Bob' => 12.0)
+    leader.publish(world, phase: :hunting)
+    expect(leader.pull_requests).to eq('Bob' => 12.0)
   end
 
   it 'repeats the last heartbeat between ticks, so a blocking action never reads as a dead leader' do
@@ -442,6 +452,14 @@ RSpec.describe EO::Engine::Group::Member do
     expect(member.leader_target).to eq(id: '9')
     expect(member.rooms).to eq(hunting: 200)
     expect(member.leader_alive?).to be true
+  end
+
+  it "reads the group's pull asks from the leader's state" do
+    member.register
+    expect(member.pull_requests).to eq({})
+    hub.heartbeat!(name: 'Lead', room: 5, phase: :hunting, pull_wanted: { 'Lead' => 10.0 })
+    member.report(report('Bob'))
+    expect(member.pull_requests).to eq('Lead' => 10.0)
   end
 
   it 'refreshes the cached leader snapshot while reporting' do
