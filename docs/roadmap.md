@@ -145,8 +145,11 @@ eohunter as the hunt child where it ran bigshot. Built:
   acks; a stale hunt_over; two hunts on one group; a barrier timeout naming
   the missing member; a profile opened without being applied
 
-`scripts/eohunter/objective.rb` is a withdrawn in-engine bounty cycle, kept
-but not loaded. Do not extend it.
+`scripts/eohunter/objective.rb` is the in-engine bounty cycle, rebuilt on
+libeo's `EO::Guild` (2026-11-12, after the 2026-11-11 decision that eohunter
+drives its own bounties). `;eohunter bounties` loads it and drives it, one
+engine per profile. Solo only, and on ebounty's settings until eohunter has
+its own.
 
 ## Core consumption (the review criterion)
 

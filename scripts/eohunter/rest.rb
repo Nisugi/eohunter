@@ -226,7 +226,9 @@ module EO::Engine
         # @param policy [Rest::Policy]
         # @param scripts_running [Array<String>] resting scripts still running
         # @return [String, nil] the reason to keep resting, nil when ready
-        def not_hunting_reason(me, policy, scripts_running: [])
+        # @param mind [Boolean] false: a full head is no reason (a bounty's
+        #   hunt, which a full head does not stop; its turn-in waits instead)
+        def not_hunting_reason(me, policy, scripts_running: [], mind: true)
           return 'wounded.' if policy.wounded&.call
           return 'encumbered.' if me.encumbrance_pct >= policy.encumbered_pct
           return 'creeping dread active.' if dread?(me, 'Creeping Dread', policy.creeping_dread_at)
@@ -234,7 +236,7 @@ module EO::Engine
           return 'confusion debuff active.' if policy.confusion && me.debuff_active?('Confused')
           return 'wall of thorns poison active.' if policy.wot_poison && me.debuff_active?('Wall of Thorns Poison')
           return 'resting scripts are still running.' if scripts_running.any?
-          return 'mind still above threshold.' if me.fxp_pct > policy.rest_till_exp_pct
+          return 'mind still above threshold.' if mind && me.fxp_pct > policy.rest_till_exp_pct
           return 'mana still below threshold.' if me.mana_pct < policy.rest_till_mana_pct
           return 'spirit still below threshold.' if me.spirit < policy.rest_till_spirit_min
           return 'stamina still below threshold.' if me.stamina_pct < policy.rest_till_stamina_pct
@@ -393,6 +395,10 @@ module EO::Engine
       # begun; nil otherwise. A follower reports it to the leader.
       # @return [String, nil]
       attr_reader :forced_reason
+      # Whether something else has taken us out of the resting room
+      # mid-rest (the bounty's forage); nil: nothing does.
+      # @return [#call, nil]
+      attr_writer :away
       # Selected logical rest destination, independent of the actual room.
       # @return [Symbol] field or town
       attr_reader :rest_site
@@ -576,12 +582,14 @@ module EO::Engine
         stop_final_loot!
       end
 
-      # While resting, always; while hunting, when rest_reason (ours joined
-      # with the followers' when grouped) names a reason.
+      # While resting, always, except waiting out a rest away from the
+      # resting room; while hunting, when rest_reason (ours joined with the
+      # followers' when grouped) names a reason.
       #
       # @param world [World]
       # @return [Boolean]
       def wants_control?(world)
+        return false if away_while_resting?(world)
         return true if resting?
 
         @reason = current_rest_reason(world)
@@ -921,6 +929,18 @@ module EO::Engine
         end
 
         fog_result(@fog.call(@policy, @reason))
+      end
+
+      # Waiting out the rest, but somewhere else: a bounty took us out (a
+      # forage while the mind clears) and has handed a fight to Engage.
+      # Sitting here "resting" would leave us standing in it. The wait
+      # takes up again back at the resting room. Only when #away says so:
+      # a player walking out of the resting room does not end the rest.
+      def away_while_resting?(world)
+        return false unless @away&.call
+
+        here = world.room&.id
+        @phase == :resting && !@stranded && !here.nil? && !@policy.resting_room.nil? && here.to_s != @policy.resting_room.to_s
       end
 
       # custom_fog: the profile's commands, as the prep lists are sent.
