@@ -1000,11 +1000,36 @@ module EO::Engine
         # Both sides .to_s, so an unmapped room (id nil) compared '' == ''
         # and every behaviour read the room as combat-blocked. Nothing is
         # blocked until something blocks it.
-        return false if @state.combat_blocked_room && @state.combat_blocked_room.to_s == world.room.id.to_s
-        return false unless in_bounds?(world)
-        return false unless claimed_here?(world)
+        why = if @state.combat_blocked_room && @state.combat_blocked_room.to_s == world.room.id.to_s then :combat_blocked
+              elsif !in_bounds?(world) then :out_of_bounds
+              elsif !claimed_here?(world) then :not_claimed
+              elsif next_target(world).nil? then :no_target
+              end
+        note_pass(world, why) if why
+        why.nil?
+      end
 
-        !next_target(world).nil?
+      # A room with creatures in it passed up: why, once a room visit, for
+      # the trace (:no_target also tells the game's target list apart from
+      # the creatures here).
+      def note_pass(world, why)
+        creatures = Array(world.room.creatures).reject { |c| c.status.to_s =~ /dead|gone/ }
+        return if creatures.empty?
+
+        key = [world.room.id, why, creatures.map(&:id)]
+        return if @passed == key
+
+        @passed = key
+        Events.emit(:engage_passed, reason: why, creatures: creatures.map(&:name),
+                                    targets: Array(world.room.targets).map { |c| pass_detail(c) })
+      end
+
+      # A target as the trace shows it: name, noun, and why Targets turned
+      # it down (excluded, or wanted by nothing in the list).
+      def pass_detail(creature)
+        why = Targets.excluded_reason(creature, @targets_policy)
+        why ||= :unwanted unless Targets.wanted?(creature, @targets_policy)
+        "#{creature.name}/#{creature.noun}#{":#{why}" if why}"
       end
 
       # Whether this fight currently owns temporary changes to the hands.
