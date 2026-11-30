@@ -96,6 +96,42 @@ module EO::Engine
       def self.return(policy)
         ::Lich::Gemstone::Fog.return(policy.fog_return, rift: policy.fog_rift, resting_room: policy.resting_room)
       end
+
+      # Whether the policy's fog can go now: a method is set, and Lich's Fog
+      # has it known and affordable. The custom commands always can.
+      #
+      # @param policy [Rest::Policy]
+      # @return [Boolean]
+      def self.ready?(policy)
+        method = policy.fog_return.to_i
+        return false if method.zero?
+        return true if method == Behaviors::Rest::CUSTOM_FOG
+
+        available?(method)
+      end
+
+      # Lich's own answer for one of its methods. An error inside Lich's
+      # check reads as not ready, and says so (:fog_check_failed) rather
+      # than passing for a fog that cannot go.
+      #
+      # @param method [Integer] bigshot's fog_return number, 1-5
+      # @return [Boolean]
+      def self.available?(method)
+        ::Lich::Gemstone::Fog.available?(method) ? true : false
+      rescue StandardError => e
+        Events.emit(:fog_check_failed, method: method, error: "#{e.class}: #{e.message}")
+        false
+      end
+
+      # Both hands empty for a drag (:empty), and back after (:fill).
+      #
+      # @param op [Symbol] :empty or :fill
+      # @return [void]
+      def self.hands(op)
+        op == :empty ? ::Lich::Stash.stash_hands(both: true) : ::Lich::Stash.equip_hands(both: true)
+      rescue StandardError
+        nil
+      end
     end
 
     # Per-run counters bigshot keeps in globals: kills past fried
@@ -429,8 +465,11 @@ module EO::Engine
       # @param group [Group::Leader, nil] the followers to wait for and order
       # @param clock [#now] the time source for the rest interval and holds
       # @param buffs [BuffPolicy::Coordinator, nil] opt-in required effects
+      # @param fog_ready [#call, nil] (policy) -> Boolean, the fog known and
+      #   affordable now; default Rest::Fog.ready?
+      # @param hands [#call, nil] (:empty or :fill) for a drag; default Rest::Fog.hands
       def initialize(policy:, counters: EO::Engine::Rest::Counters.new, travel: nil, fog: nil, scripts: nil, stance: nil, loot: nil,
-                     group: nil, clock: EO::Engine::Rest::Clock, buffs: nil)
+                     group: nil, clock: EO::Engine::Rest::Clock, buffs: nil, fog_ready: nil, hands: nil)
         super()
         @policy = policy
         @town_policy = policy
@@ -445,6 +484,8 @@ module EO::Engine
         @loot = loot
         @group = group
         @fog = fog || ->(pol, _reason) { EO::Engine::Rest::Fog.return(pol) }
+        @fog_ready = fog_ready || ->(pol) { EO::Engine::Rest::Fog.ready?(pol) }
+        @hands = hands || ->(op) { EO::Engine::Rest::Fog.hands(op) }
         @scripts = scripts || LichScripts
         @stance = stance || ->(name) { ::Lich::Gemstone::Stance.change(name) }
         @clock = clock
@@ -504,7 +545,7 @@ module EO::Engine
         select_site(site)
         @reason = reason
         @forced_reason = nil
-        return true if same_site && %i[leave fog custom_fog disband waypoints resting_room resting_prep resting_prep_own rested rest_return resting].include?(@phase)
+        return true if same_site && %i[leave collect fog custom_fog disband waypoints resting_room resting_prep resting_prep_own rested rest_return resting].include?(@phase)
 
         EO::Engine::Travel.cancel(self)
         @remaining = nil
@@ -527,6 +568,16 @@ module EO::Engine
         true
       end
 
+      # A member died and nobody living is in danger: finish the room, give
+      # it a final loot, then go. A wounded_eval, ours or a follower's,
+      # sends us at once (see #death_return).
+      #
+      # @param reason [String] the rest reason, "<name> died"
+      # @return [String] the reason
+      def after_room_clear!(reason)
+        @pending_death = reason
+      end
+
       # Phases that walk the group somewhere.
       WALKING = %i[leave waypoints resting_room rest_return rally hunting_room].freeze
 
@@ -539,6 +590,43 @@ module EO::Engine
       # Any phase but :hunting is a rest in progress.
       # @return [Boolean]
       def resting? = @phase != :hunting
+
+      # How a body comes home (group_bring_by), the ways tried in order.
+      BRING_BY = { 'drag' => %w[drag], 'fog' => %w[fog], 'drag_fog' => %w[drag fog], 'fog_drag' => %w[fog drag] }.freeze
+
+      # The game's answer to a drag that will not come (lich-5 move.rb's).
+      DRAG_STUCK = /^You grab [A-Z][a-z]+ and try to drag h(?:im|er), but s?he (?:is too heavy|doesn't budge)\./
+
+      # The DownstreamHook that watches a drag.
+      DRAG_HOOK = 'eohunter_drag'
+
+      # A dead group member to take home: on the way out, go back to the
+      # room they died in and GROUP them (the game drops the dead from the
+      # group; a failed GROUP does not stop a drag). Then the ways +by+
+      # names, in order: fog carries the group, dead or not, when the fog
+      # is known and affordable; drag empties both hands, DRAGs them and
+      # walks home, DRAG STOP at the resting room. A drag that will not
+      # come ("doesn't budge") goes on to the next way, if any.
+      #
+      # @param name [String] the dead member
+      # @param room [Object] the room they died in
+      # @param by [String] a BRING_BY key
+      # @return [Hash, nil] the body to collect; nil once past the fog
+      def collect_body!(name, room, by: 'fog')
+        return nil if %i[waypoints resting_room resting_prep resting_prep_own rested rest_return resting].include?(@phase)
+
+        @collect = { name: name.to_s, room: room, ways: BRING_BY.fetch(by.to_s, BRING_BY['fog']).dup }
+      end
+
+      # The body being dragged, nil when none.
+      # @return [String, nil]
+      def dragging = @drag&.dig(:name)
+
+      # The drag would not come: the hook's, on the game's line.
+      # @return [void]
+      def drag_stuck!
+        @drag[:stuck] = true if @drag
+      end
 
       # The phases where signs belong: the :signs step before the trip to
       # the hunting room, standing in the hunting room, and hunting from
@@ -578,9 +666,12 @@ module EO::Engine
         @phase = :hunting_prep
       end
 
-      # The engine's stop: end a trip in flight.
+      # The engine's stop: end a trip in flight, and a drag.
       # @return [void]
-      def cancel! = EO::Engine::Travel.cancel(self)
+      def cancel!
+        EO::Engine::Travel.cancel(self)
+        end_drag(nil) if @drag
+      end
 
       # Another behavior took control (Survival, Cleanse, Flee): hold the
       # trip; it resumes with the next step.
@@ -600,9 +691,23 @@ module EO::Engine
       def wants_control?(world)
         return false if away_while_resting?(world)
         return true if resting?
+        return death_return(world) if @pending_death
 
         @reason = current_rest_reason(world)
         !@reason.nil?
+      end
+
+      # The return a death held: at once when anyone living is wounded, the
+      # body taken along as it is; otherwise once the room has no target
+      # left, with a final loot.
+      def death_return(world)
+        danger = @policy.wounded&.call || (grouped? && @group.any_wounded?)
+        return false if !danger && world.room.targets.any?
+
+        reason = @pending_death
+        @pending_death = nil
+        @any_wounded = danger ? true : false
+        request_return!(reason, final_loot: !danger)
       end
 
       # One step of the phase we are in. From :hunting, a wracking mana
@@ -632,6 +737,9 @@ module EO::Engine
         # if the event also knocked us down, stunned, webbed, or bound us.
         return nil if outbound? && abort_outbound_if_needed(world)
 
+        drag = step_drag(world)
+        return drag if drag
+
         case @phase
         when :hunting
           # A buff loss never tears down an owned skin/loot hand transaction.
@@ -645,6 +753,7 @@ module EO::Engine
         when :final_loot then step_final_loot(world)
         when :wait_followers then step_wait_followers(world)
         when :leave then step_leave(world)
+        when :collect then step_collect(world)
         when :fog then step_fog(world)
         when :custom_fog then step_custom_fog(world)
         when :disband then step_disband(world)
@@ -885,7 +994,7 @@ module EO::Engine
       # the followers the same.
       def step_leave(world)
         stop_hunting(world)
-        @phase = :fog
+        @phase = to_fog
         if grouped?
           @group.order(:hunting_scripts_stop, room: world.room.id)
           @group.order(:prep_rest, room: world.room.id)
@@ -918,7 +1027,7 @@ module EO::Engine
         @disband_ticks += 1
         return nil if world.group_nouns.any? && @disband_ticks < DISBAND_TICKS
 
-        @phase = :fog
+        @phase = to_fog
         nil
       end
 
@@ -928,8 +1037,10 @@ module EO::Engine
       # Fog module's, one blocking call confirmed on the room changing.
       def step_fog(world)
         @phase = after_fog
-        return nil unless ::EO.fog_wanted?(@policy.fog_return, optional: @policy.fog_optional, reason: @reason)
-
+        collected = @collect
+        @collect = nil
+        return nil if @drag # walking, the body dragged
+        return nil unless collected || ::EO.fog_wanted?(@policy.fog_return, optional: @policy.fog_optional, reason: @reason)
         if @policy.fog_return.to_i == CUSTOM_FOG
           @fog_start = world.room.uid
           @remaining = nil
@@ -950,6 +1061,86 @@ module EO::Engine
 
         here = world.room&.id
         @phase == :resting && !@stranded && !here.nil? && !@policy.resting_room.nil? && here.to_s != @policy.resting_room.to_s
+      end
+
+      # The fog next, or first the dead member's body.
+      def to_fog = @collect ? :collect : :fog
+
+      # Back to the room the member died in, then GROUP them. Their body
+      # has to be in the group when the fog goes; a drag does not need it.
+      def step_collect(world)
+        return step_room(world, @collect[:room], :collect) unless world.room.id.to_s == @collect[:room].to_s
+
+        Actions::Command.new(world, command: "group #{@collect[:name]}").call
+        Events.emit(:body_collected, name: @collect[:name], room: @collect[:room])
+        next_way(world)
+        Actions::Result.new(status: :success)
+      end
+
+      # The next way home for the body: fog when it can go now, drag, or,
+      # with none left, leave it and go home as the rest would.
+      def next_way(world)
+        case @collect[:ways].shift
+        when 'fog'
+          return next_way(world) unless @fog_ready.call(@policy)
+
+          @phase = :fog
+        when 'drag' then start_drag(world)
+        else
+          Events.emit(:body_left, name: @collect[:name], room: @collect[:room])
+          @collect = nil
+          @phase = :fog
+        end
+      end
+
+      # Hands empty, DRAG them, and walk: the fog step lets a drag by.
+      def start_drag(world)
+        @hands.call(:empty)
+        @drag = { name: @collect[:name], room: @collect[:room], ways: @collect[:ways] }
+        @collect = nil
+        watch_drag
+        Actions::Command.new(world, command: "drag #{@drag[:name]}").call
+        Events.emit(:body_dragging, name: @drag[:name], room: @drag[:room])
+        @phase = :fog
+      end
+
+      # Each tick while dragging: a drag that would not come stops and
+      # goes on to the next way; at the resting room it ends.
+      def step_drag(world)
+        return nil unless @drag
+
+        if @drag[:stuck]
+          EO::Engine::Travel.cancel(self)
+          @collect = { name: @drag[:name], room: world.room&.id, ways: @drag[:ways] }
+          end_drag(world)
+          Events.emit(:body_stuck, name: @collect[:name])
+          next_way(world)
+          return Actions::Result.new(status: :failed, reason: :drag_stuck)
+        end
+        end_drag(world) if %i[resting_prep resting_prep_own rested resting].include?(@phase)
+        nil
+      end
+
+      # DRAG STOP, the hook off, the hands back.
+      def end_drag(world)
+        unwatch_drag
+        Actions::Command.new(world, command: 'drag stop').call if world
+        @hands.call(:fill)
+        @drag = nil
+      end
+
+      def watch_drag
+        return unless defined?(::DownstreamHook)
+
+        rest = self
+        ::DownstreamHook.add(DRAG_HOOK, proc { |line|
+          rest.drag_stuck! if line.is_a?(String) && line.gsub(/<[^>]*>/, '') =~ DRAG_STUCK
+          line
+        })
+      end
+
+      def unwatch_drag
+        ::DownstreamHook.remove(DRAG_HOOK) if defined?(::DownstreamHook)
       end
 
       # custom_fog: the profile's commands, as the prep lists are sent.
@@ -1018,11 +1209,23 @@ module EO::Engine
         return Actions::Result.new(status: :failed, reason: :unreachable) if outcome == :failed && @attempts < GO2_ATTEMPTS
 
         @attempts = 0
+        return body_unreachable(room) if @phase == :collect
+
         Events.emit(:rest_stuck, room: room)
         # a retry that fails again keeps its count
         @stuck = { room: room, back: @phase, retries: @stuck && @stuck[:room] == room ? @stuck[:retries] : nil }
         @phase = stuck_phase(next_phase)
         Actions::Result.new(status: :failed, reason: :could_not_reach)
+      end
+
+      # The body's room has no way there (a death the sea carried off to
+      # a ship's deck): no waiting in the fight for it, the body left and
+      # the fog on.
+      def body_unreachable(room)
+        Events.emit(:body_unreachable, name: @collect[:name], room: room)
+        @collect = nil
+        @phase = :fog
+        Actions::Result.new(status: :failed, reason: :unreachable)
       end
 
       # Where an unreachable room leaves us: on the way out, hunting from

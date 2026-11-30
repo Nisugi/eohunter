@@ -105,7 +105,8 @@ module EO
         'team'      => [
           ['Travel', %w[independent_travel independent_return group_strict_movement]],
           ['Looting', [%w[ma_looter final_looter], 'never_loot', 'random_loot']],
-          ['Coordination', %w[group_deader quiet_followers group_fried_trigger]]
+          ['Coordination', %w[group_deader quiet_followers group_fried_trigger]],
+          ['A member dies', %w[group_member_died group_bring_by]]
         ]
       }.freeze
 

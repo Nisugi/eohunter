@@ -951,6 +951,37 @@ module EOHunter
   # @param profile [E::Profile]
   # @param behaviors [Hash{Symbol => Object}] build's hash; :area is read
   # @return [void]
+  # A follower died: the profile's group_member_died says what the
+  # leader does. bring GROUPs the body and takes it home the way
+  # group_bring_by says: drag, fog, or one then the other. Fog alone with
+  # no fog set is leave. leave rests as usual, the body left behind.
+  # bring GROUPs the body at once when we are in its room, so a fog cast
+  # before the rest gets there (by hand, or by the rest) takes it along.
+  #
+  # @param engine [E::Engine] stopped for stop
+  # @param rest [E::Rest::Behavior] the leader's rest
+  # @param profile [E::Profile] group_member_died and fog_return
+  # @param name [String] the dead follower
+  # @param room [Object] the room they died in
+  # @param world [E::World, nil] this tick's world, for the GROUP
+  def self.member_died(engine, rest, profile, name, room, world: nil)
+    action = profile['group_member_died'].to_s
+    by = profile['group_bring_by'].to_s
+    action = 'leave' if action == 'bring' && by == 'fog' && profile['fog_return'].to_i.zero?
+    E::Events.emit(:member_died, name: name, room: room, action: action, by: (by if action == 'bring'))
+    msg('error', "#{name} died in room #{room} (#{action})")
+    case action
+    when 'stop' then engine.stop!(:member_died)
+    when 'continue' then nil
+    else
+      if action == 'bring'
+        rest.collect_body!(name, room, by: by)
+        E::Actions::Command.new(world, command: "group #{name}").call if world && world.room&.id.to_s == room.to_s
+      end
+      rest.after_room_clear!("#{name} died")
+    end
+  end
+
   def self.report(profile, behaviors)
     area = behaviors[:area]
     msg('info', "profile #{profile.name}: hunting room #{profile['hunting_room_id']}, boundaries #{profile['hunting_boundaries'].join(', ')}, area #{area.rooms&.size || 0} rooms#{area.too_big? ? ' (TOO BIG: a boundary is missing)' : ''}")
@@ -1347,8 +1378,7 @@ if mode == 'tail'
   EOHunter.wire_movement(engine, orders: behaviors[:rest]) if member.strict_movement?
   checked_at = Time.now
   encumbrance = EO::Engine::Rest::Encumbrance.new(seconds: profile['encumbrance_grace_seconds'])
-  engine.on_tick do |w|
-    behaviors[:rest].answer_signs(-> { !behaviors[:maintain].wants_control?(w) })
+  send_report = lambda do |w|
     member.report(EO::Engine::Group.report(w, name: Char.name, rest_policy: behaviors[:rest_policy], counters: behaviors[:counters],
                                               sneaky: behaviors[:sneaky], looting: behaviors[:loot].looting?,
                                               rest_prep_done: behaviors[:rest].rest_prep_done,
@@ -1356,6 +1386,12 @@ if mode == 'tail'
                                               bounty: bounty_mode ? EO::Engine::Group.bounty_state(w) : nil,
                                               aid: EO::Engine::Cleanse::Aid.own(w),
                                               pull_wanted: behaviors[:survival].pull_wanted))
+  end
+  # the last report, saying we died, before the death stops the hunt
+  EO::Engine::Events.on(:died) { send_report.call(world) rescue nil }
+  engine.on_tick do |w|
+    behaviors[:rest].answer_signs(-> { !behaviors[:maintain].wants_control?(w) })
+    send_report.call(w)
     if Time.now - checked_at > 5
       checked_at = Time.now
       engine.stop!(:leader_lost) unless member.leader_alive?
@@ -1451,6 +1487,7 @@ if leader
     # them with the leader before the last trip out.
     leader.publish(w, phase: rest.resting? ? :resting : :hunting, target: engage.target, signs: rest.signs_phase?,
                       aid: EO::Engine::Cleanse::Aid.own(w), pull_wanted: behaviors[:survival].pull_wanted)
+    leader.newly_dead.each { |name, room| EOHunter.member_died(engine, rest, profile, name, room, world: w) }
   end
   # the heartbeat again between ticks, so a blocking action never reads as a dead leader
   leader.keep_alive!

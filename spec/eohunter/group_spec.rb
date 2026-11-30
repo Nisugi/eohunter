@@ -156,6 +156,17 @@ RSpec.describe EO::Engine::Group::Leader do
     expect(leader.not_hunting_reasons).to eq('Bob' => 'mind still above threshold.')
   end
 
+  it 'reports a dead follower once, with the room, and never as lost' do
+    clock = OpenStruct.new(now: Time.now)
+    dead_hub = hub_with('Bob', clock: clock)
+    lead = described_class.new(dead_hub, name: 'Lead', policy: policy, clock: clock)
+    dead_hub.report('Bob', report('Bob', room: 29916, rest_reason: 'dead.', at: clock.now))
+    expect(lead.newly_dead).to eq('Bob' => 29916)
+    expect(lead.newly_dead).to eq({})
+    clock.now += 20
+    expect(lead.newly_lost).to eq([])
+  end
+
   it 'stops waiting on a follower that has gone quiet, and reports it once' do
     clock = OpenStruct.new(now: Time.now)
     quiet_hub = hub_with('Bob', 'Ann', clock: clock)
