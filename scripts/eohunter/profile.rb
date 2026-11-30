@@ -73,7 +73,7 @@ module EO::Engine
       'troubadours_rally' => [:bool, false],
       'group_aid' => [:bool, true],
       # MA Grouping
-      'independent_travel' => [:bool, false], 'independent_return' => [:bool, false], 'group_deader' => [:bool, false],
+      'independent_travel' => [:bool, false], 'independent_return' => [:bool, false], 'group_deader' => [:bool, false], 'group_member_died' => [:string, 'leave'], 'group_bring_by' => [:string, 'fog_drag'],
       'ma_looter' => [:string, nil], 'final_looter' => [:string, nil], 'never_loot' => [:split_xx, []], 'random_loot' => [:bool, false], 'quiet_followers' => [:bool, true],
       'group_fried_trigger' => [:split, ['any']], 'group_strict_movement' => [:bool, false],
       'watchdog_return' => [:bool, false]

@@ -25,7 +25,7 @@ module EO
                           wand_if_oom fresh_wand_container dead_wand_container
                           combat_buffs signs bless use_wracking wracking_spirit check_favor
                           preparations hunting_prep_commands hunting_scripts],
-        'team'      => %w[group_members independent_travel independent_return group_deader ma_looter final_looter never_loot random_loot quiet_followers group_fried_trigger group_strict_movement]
+        'team'      => %w[group_members independent_travel independent_return group_deader group_member_died group_bring_by ma_looter final_looter never_loot random_loot quiet_followers group_fried_trigger group_strict_movement]
       }.freeze
 
       # Technical expressions and obsolete compatibility controls stay tucked
@@ -101,6 +101,8 @@ module EO
         'group_aid'                   => ['Group aid', 'Help a group member who has an ailment you can cure. One who is stunned, webbed or asleep comes before your own poison; their poison or disease comes after yours.'],
         'group_deader'                => ['Stop for a dead member', 'Stop hunting when a group member dies.'],
         'watchdog_return'             => ['Go home on a watchdog trip', 'When the watchdog trips with creatures in the room, return to rest instead of stopping the hunt there.'],
+        'group_member_died'           => ['When a member dies', 'What the leader does when a follower dies. Bring goes back for the body and takes it home the way below.'],
+        'group_bring_by'              => ['Bring the body by', 'How Bring takes the body home. Drag empties your hands and drags it; fog groups it and uses your return method, only when that is known and affordable. The second way is used when a drag will not budge or the fog cannot go.'],
         'quiet_followers'             => ['Leader services first', 'Followers wait for the leader before starting their own rest.'],
         'never_loot'                  => ['Never loot', 'Characters who are never sent to loot. Comma separated.'],
         'field_rest_commands'         => ['Field rest commands', 'Commands to send, in order, at the field rest room.'],
@@ -179,18 +181,22 @@ module EO
 
       # Presentation choices for existing native values, not new execution policy.
       OPTIONS = {
-        'fog_return'      => [
+        'fog_return'        => [
           [0, 'Walk'], [1, 'Spirit Guide (130)'], [2, 'Symbol of Return'],
           [3, "Traveler\'s Song (1020)"], [4, 'Sigil of Escape'],
           [5, 'Familiar Gate (930)'], [6, 'Custom return commands']
         ],
-        'tier3'           => %w[jab punch grapple kick].map { |word| [word, word.capitalize] },
-        'after_town_rest' => [['resume', 'Resume hunting'], ['stop', 'Finish after town recovery']],
-        'turbo'           => [['off', 'Off'], ['stance', 'Stance'], ['all', 'All']],
+        'tier3'             => %w[jab punch grapple kick].map { |word| [word, word.capitalize] },
+        'after_town_rest'   => [['resume', 'Resume hunting'], ['stop', 'Finish after town recovery']],
+        'turbo'             => [['off', 'Off'], ['stance', 'Stance'], ['all', 'All']],
+        'group_member_died' => [['leave', 'Go rest, leave the body'], ['bring', 'Bring the body home'],
+                                ['stop', 'Stop the hunt where we are'], ['continue', 'Keep hunting']],
+        'group_bring_by'    => [['fog_drag', 'Fog, drag when the fog cannot go'], ['drag_fog', 'Drag, fog when too heavy'],
+                                ['fog', 'Fog only'], ['drag', 'Drag only']],
         # Lich's CreatureInstance::BODY_PARTS, spaced as AIM takes them, without
         # nerves, which is a wound and not somewhere to aim.
-        'hunting_aim'     => %w[head neck chest abdomen back left\ eye right\ eye left\ arm right\ arm left\ hand right\ hand
-                                left\ leg right\ leg left\ foot right\ foot].map { |part| [part, part.capitalize] }
+        'hunting_aim'       => %w[head neck chest abdomen back left\ eye right\ eye left\ arm right\ arm left\ hand right\ hand
+                                  left\ leg right\ leg left\ foot right\ foot].map { |part| [part, part.capitalize] }
       }.freeze
 
       # Saved values a choice shows as one of its options: Bigshot wrote

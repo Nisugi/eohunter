@@ -255,6 +255,10 @@ module EO::Engine
       :hunting
     end
 
+    # A dead follower's rest reason. It rides in rest_reason because the
+    # Report's layout is the DRb wire format (see rest_prep_done).
+    DEAD = 'dead.'
+
     # The Report for this tick, from the follower's own policies.
     #
     # @param world [World] the follower's world
@@ -284,7 +288,7 @@ module EO::Engine
       Report.new(
         name: name, room: world.room.id, rt: me.in_rt?, hidden: me.hidden?, sneaky: sneaky,
         looting: looting, rest_prep_done: rest_prep_done,
-        rest_reason: Rest::Predicates.rest_reason(me, rest_policy, counters, forced: forced, looting: looting, encumbered: overweight),
+        rest_reason: me.dead? ? DEAD : Rest::Predicates.rest_reason(me, rest_policy, counters, forced: forced, looting: looting, encumbered: overweight),
         not_hunting_reason: Rest::Predicates.not_hunting_reason(me, rest_policy),
         encumbrance_left: rest_policy.encumbered_pct - me.encumbrance_pct.to_i,
         wounded: rest_policy.wounded ? (rest_policy.wounded.call ? true : false) : false,
@@ -852,6 +856,7 @@ module EO::Engine
         @policy = policy
         @clock = clock
         @lost = []
+        @dead = []
         @strict_movement = strict_movement == true
         @identity_reader, @room_epoch_reader, @monotonic = identity_reader, room_epoch, monotonic
         @native_reader = native_reader
@@ -942,10 +947,20 @@ module EO::Engine
       #
       # @return [Array<String>] the names newly offline since the last call
       def newly_lost
-        offline = @hub.liveness(@clock.now).select { |_, state| state == :offline }.keys
+        offline = @hub.liveness(@clock.now).select { |_, state| state == :offline }.keys - @dead
         fresh = offline - @lost
         @lost = offline
         fresh
+      end
+
+      # Followers whose report says they died, each reported once; a dead
+      # follower is not also reported lost when its reports stop.
+      #
+      # @return [Hash{String => Object}] the room each newly dead one died in
+      def newly_dead
+        fresh = @hub.reports.select { |name, r| r.rest_reason == Group::DEAD && !@dead.include?(name) }
+        @dead.concat(fresh.keys)
+        fresh.transform_values(&:room)
       end
 
       # bigshot size: followers and the leader.
@@ -1235,8 +1250,9 @@ module EO::Engine
       # One wounded follower rests the whole group: the hunt is only as
       # healthy as its worst member.
       # @bigshot Bigshot::Group
+      # A dead one is group_member_died's, not a rest.
       # @return [Boolean] true when any online follower reports wounded
-      def any_wounded? = reports.values.any?(&:wounded)
+      def any_wounded? = reports.values.any? { |r| r.wounded && r.rest_reason != DEAD }
 
       # Each follower's own reason to rest, kept per member rather than
       # reduced to a boolean so the leader can say which one sent the group
@@ -1244,7 +1260,7 @@ module EO::Engine
       #
       # @bigshot group_should_rest?
       # @return [Hash{String => String}] the rest reason per follower that has one
-      def rest_reasons = reports.filter_map { |n, r| [n, r.rest_reason] if r.rest_reason }.to_h
+      def rest_reasons = reports.filter_map { |n, r| [n, r.rest_reason] if r.rest_reason && r.rest_reason != DEAD }.to_h
 
       # group_should_hunt?: each follower still not ready.
       #

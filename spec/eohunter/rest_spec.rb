@@ -110,6 +110,33 @@ RSpec.describe EO::Engine::Rest do
   end
 end
 
+RSpec.describe EO::Engine::Rest::Fog do
+  def policy(method) = OpenStruct.new(fog_return: method)
+
+  describe '.ready?' do
+    it 'asks Lich whether a numbered fog can go now' do
+      stub_const('Lich::Gemstone::Fog', Module.new { def self.available?(method) = method == 1 })
+      expect(described_class.ready?(policy('1'))).to be true
+      expect(described_class.ready?(policy(2))).to be false
+    end
+
+    it 'is never ready with no method, and always with the custom commands' do
+      expect(described_class.ready?(policy(0))).to be false
+      expect(described_class.ready?(policy(6))).to be true
+    end
+
+    it 'reads an error in the check as not ready, and says so' do
+      stub_const('Lich::Gemstone::Fog', Module.new { def self.available?(_method) = raise('boom') })
+      seen = []
+      EO::Engine::Events.on(:fog_check_failed) { |e| seen << e.data[:error] }
+      expect(described_class.ready?(policy(1))).to be false
+      expect(seen).to eq(['RuntimeError: boom'])
+    ensure
+      EO::Engine::Events.reset!
+    end
+  end
+end
+
 RSpec.describe EO::Engine::Behaviors::Rest do
   let(:me) { OpenStruct.new(fxp_pct: 50, mana_pct: 80, spirit: 10, stamina_pct: 90, encumbrance_pct: 10, dead?: false, in_rt?: false, in_cast_rt?: false) }
   let(:world) { OpenStruct.new(me: me) }
@@ -122,6 +149,8 @@ RSpec.describe EO::Engine::Behaviors::Rest do
   end
   let(:trips) { [] }
   let(:fogged) { [] }
+  let(:fog_ready) { true }
+  let(:hand_ops) { [] }
   let(:stances) { [] }
   let(:scripts) do
     Class.new do
@@ -137,7 +166,8 @@ RSpec.describe EO::Engine::Behaviors::Rest do
   end
   let(:rest) do
     described_class.new(policy: policy, travel: ->(r) { trips << r; true }, fog: ->(_p, _r) { fogged << true; true },
-                        scripts: scripts, stance: ->(s) { stances << s; true })
+                        scripts: scripts, stance: ->(s) { stances << s; true },
+                        fog_ready: ->(_p) { fog_ready }, hands: ->(op) { hand_ops << op })
   end
 
   before do
@@ -382,6 +412,144 @@ RSpec.describe EO::Engine::Behaviors::Rest do
     expect(rest.phase).to eq(:leave)
     expect(trips).to be_empty
     expect(stances).to be_empty
+  end
+
+  it 'finishes the room before a death return when nobody is wounded' do
+    world.room = OpenStruct.new(id: 50, targets: [:creature])
+    rest.after_room_clear!('Sugiin died')
+
+    expect(rest.wants_control?(world)).to be false
+    world.room.targets = []
+    expect(rest.wants_control?(world)).to be true
+    expect(rest.reason).to eq('Sugiin died')
+  end
+
+  it 'goes at once on a death when someone living is wounded' do
+    policy.wounded = -> { true }
+    world.room = OpenStruct.new(id: 50, targets: [:creature])
+    rest.after_room_clear!('Sugiin died')
+
+    expect(rest.wants_control?(world)).to be true
+    expect(rest.phase).to eq(:leave)
+  end
+
+  it 'goes back for a dead member, groups them and fogs, even when the fog is optional' do
+    policy.fog_optional = true
+    sent = []
+    allow_any_instance_of(EO::Engine::Actions::Command).to receive(:send_through_ladder) { |_a, cmd| sent << cmd; 'ok' }
+    world.room = OpenStruct.new(id: 50, targets: [])
+    rest.collect_body!('Sugiin', 9)
+    rest.request_return!('Sugiin died')
+    rest.tick(world) # leave
+    expect(rest.phase).to eq(:collect)
+    rest.tick(world) # the walk back
+    expect(trips).to eq([9])
+    world.room.id = 9
+    rest.tick(world) # group them
+    expect(sent.last).to eq('group Sugiin')
+    rest.tick(world) # fog
+    expect(fogged.size).to eq(1)
+  end
+
+  it 'leaves a body it has no way to and fogs, not waiting in the fight' do
+    stuck = described_class.new(policy: policy, travel: ->(r) { trips << r; false }, fog: ->(_p, _r) { fogged << true; true },
+                                scripts: scripts, stance: ->(_s) { true }, fog_ready: ->(_p) { true }, hands: ->(_op) {})
+    world.room = OpenStruct.new(id: 50, targets: [:creature])
+    stuck.collect_body!('Dicate', 35_595)
+    stuck.request_return!('Dicate died')
+    stuck.tick(world) # leave
+    stuck.tick(world) while stuck.phase == :collect && trips.size < 20
+    expect(stuck.phase).to eq(:fog)
+    expect(trips.uniq).to eq([35_595])
+    stuck.tick(world)
+    expect(fogged.size).to eq(1)
+  end
+
+  describe 'bringing a dead member home' do
+    let(:sent) { [] }
+
+    before do
+      allow_any_instance_of(EO::Engine::Actions::Command).to receive(:send_through_ladder) { |_a, cmd| sent << cmd; 'ok' }
+      world.room = OpenStruct.new(id: 9, targets: [])
+    end
+
+    def died(by)
+      rest.collect_body!('Sugiin', 9, by: by)
+      rest.request_return!('Sugiin died')
+      rest.tick(world) # leave
+      rest.tick(world) # group them, then the first way
+    end
+
+    it 'drags with empty hands, walks home, and lets go at the resting room' do
+      died('drag')
+      expect(sent).to eq(['group Sugiin', 'drag Sugiin'])
+      expect(hand_ops).to eq([:empty])
+      expect(rest.dragging).to eq('Sugiin')
+      run_until(:resting_prep)
+      rest.tick(world)
+      expect(fogged).to be_empty
+      expect(sent.last).to eq('drag stop')
+      expect(hand_ops).to eq(%i[empty fill])
+      expect(rest.dragging).to be_nil
+    end
+
+    it 'drags even when the GROUP fails' do
+      allow_any_instance_of(EO::Engine::Actions::Command).to receive(:send_through_ladder) do |_a, cmd|
+        sent << cmd
+        cmd.start_with?('group') ? 'You cannot group with that person.' : 'ok'
+      end
+      died('drag')
+      expect(rest.dragging).to eq('Sugiin')
+    end
+
+    it 'stops a drag that will not budge and fogs instead' do
+      died('drag_fog')
+      rest.drag_stuck!
+      rest.tick(world)
+      expect(sent.last).to eq('drag stop')
+      expect(hand_ops).to eq(%i[empty fill])
+      expect(rest.phase).to eq(:fog)
+      rest.tick(world)
+      expect(fogged.size).to eq(1)
+    end
+
+    it 'leaves a body too heavy to drag when drag is the only way' do
+      died('drag')
+      rest.drag_stuck!
+      rest.tick(world)
+      expect(sent.last).to eq('drag stop')
+      expect(rest.dragging).to be_nil
+    end
+
+    context 'when the fog cannot go' do
+      let(:fog_ready) { false }
+
+      it 'drags instead' do
+        died('fog_drag')
+        expect(sent.last).to eq('drag Sugiin')
+        rest.tick(world)
+        expect(fogged).to be_empty
+      end
+    end
+
+    it 'fogs first when the fog can go' do
+      died('fog_drag')
+      expect(sent).to eq(['group Sugiin'])
+      rest.tick(world)
+      expect(fogged.size).to eq(1)
+      expect(rest.dragging).to be_nil
+    end
+
+    it 'reads the game line for a drag that will not come' do
+      expect(described_class::DRAG_STUCK).to match("You grab Nisugi and try to drag him, but he doesn't budge.")
+    end
+  end
+
+  it 'does not go back for a body once past the fog' do
+    me.mana_pct = 10
+    rest.wants_control?(world)
+    run_until(:waypoints)
+    expect(rest.collect_body!('Sugiin', 9)).to be_nil
   end
 
   it 'walks the whole cycle one step per tick' do
