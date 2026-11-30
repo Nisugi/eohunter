@@ -1496,19 +1496,38 @@ module EO::Engine
       # longer than REPORT_STALE does not read as a lost follower. The
       # leader's phase and target ride back on each answer.
       #
+      # With +wounded+ the pulse also asks it every +watch+ seconds and
+      # reports at once when it turns true: the tick that would say so can
+      # be held for seconds by our own cleanse or cast, and wounded_eval is
+      # the leader's signal to get us out. (Injured caches between
+      # injuries, and the profile's evaluator runs one ask at a time.)
+      #
       # @param interval [Numeric] seconds between repeated reports
+      # @param wounded [#call, nil] our wounded_eval
+      # @param watch [Numeric] seconds between wounded asks
       # @return [Thread] the pulse thread
-      def keep_alive!(interval: PULSE)
+      def keep_alive!(interval: PULSE, wounded: nil, watch: 0.5)
         stop_pulse!
+        step = wounded ? watch : interval
         @pulse = Thread.new do
+          since = 0.0
           loop do
-            sleep interval
+            sleep step
+            since += step
             begin
               next unless @last_report
               next if strict_movement? && !strict_identity_current?
 
+              hurt = wounded && !@last_report.wounded && wounded.call
+              next unless hurt || since >= interval
+
+              since = 0.0
               again = @last_report.dup
               again.at = nil
+              if hurt
+                again.wounded = true
+                @last_report = again
+              end
               state = remote(false) { @hub.report(@name, again) }
               @state = state if state
             rescue StandardError
