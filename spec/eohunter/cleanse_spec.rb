@@ -81,6 +81,8 @@ RSpec.describe EO::Engine::Cleanse::Predicates do
     expect(described_class.injured_for_sigil?(world)).to be(false)
     me.wounds = { 'rightArm' => 1, 'head' => 2 }
     expect(described_class.injured_for_sigil?(world)).to be(true)
+    me.wounds = { 'rightArm' => 3, 'head' => 2 } # the sigil does not cover rank 3
+    expect(described_class.injured_for_sigil?(world)).to be(false)
   end
 
   it 'is nil when nothing is wrong or nothing is enabled' do
@@ -91,6 +93,13 @@ RSpec.describe EO::Engine::Cleanse::Predicates do
     expect(reason).to be_nil # no 114
     spell(114)
     expect(reason).to eq(:poison)
+  end
+
+  it 'leaves a poison it cannot pay for, so the hunt is not stopped for it' do
+    me[:poisoned?] = true
+    policy.cleanse_poison = true
+    spell(114, affordable: false)
+    expect(reason).to be_nil
   end
 
   it "rallies with 1040 first when Troubadour's Rally is on and we are incapacitated" do

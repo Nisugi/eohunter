@@ -296,8 +296,10 @@ module EO::Engine
 
         debuffs = me.debuff_names
         thorns = debuffs.any? { |k| k =~ /Wall of Thorns Poison/ }
-        return :poison if policy.cleanse_poison && (me.poisoned? || thorns) && Spells.poison(world) && Casting.able?(world, policy)
-        return :disease if policy.cleanse_disease && me.diseased? && Spells.disease(world) && Casting.able?(world, policy)
+        # a cure we cannot pay for is not claimed: claimed, it fails every
+        # tick and the watchdog stops the hunt; let go, Rest brings the mana
+        return :poison if policy.cleanse_poison && (me.poisoned? || thorns) && Spells.poison(world)&.affordable? && Casting.able?(world, policy)
+        return :disease if policy.cleanse_disease && me.diseased? && Spells.disease(world)&.affordable? && Casting.able?(world, policy)
         # A groupmate's poison or disease waits on our own: no one is helped
         # by a healer who dies of the same thing.
         if aid && (need = Aid.pick(world, aid.roster, aid.name, state))
@@ -307,7 +309,7 @@ module EO::Engine
         return :stun if me.stunned? && stun_means?(world, policy)
         return :web_bound if (me.webbed? || me.bound?) && web_bound_means?(world, policy)
         return :grounded if policy.cleanse_grounded && debuffs.any? { |k| k =~ /Rooted|Pressed/ } && grounded_means?(world)
-        return :magical if policy.cleanse_magical && debuffs.any? { |k| k =~ DEBUFFS } && Spells.dispel(world) && Casting.able?(world, policy)
+        return :magical if policy.cleanse_magical && debuffs.any? { |k| k =~ DEBUFFS } && Spells.dispel(world)&.affordable? && Casting.able?(world, policy)
         return :cloud if policy.dispel_magic && cloud(world, state) && hazard_means?(world, policy, cloud(world, state))
         return :globe if policy.dispel_magic && globe(world, state) && hazard_means?(world, policy, nil)
         return :runestone if policy.break_runestone && runestone(world, state)
@@ -352,7 +354,10 @@ module EO::Engine
       # @return [Boolean] any INJURY_LOCATIONS wound at rank 2 or worse
       def injured_for_sigil?(world)
         wounds = world.me.wounds || {}
-        INJURY_LOCATIONS.any? { |limb| wounds[limb].to_i > 1 }
+        ranks = INJURY_LOCATIONS.map { |limb| wounds[limb].to_i }
+        # the sigil covers rank 2 wounds, not rank 3: with one of those the
+        # cast is refused anyway, and only healing helps
+        ranks.include?(2) && !ranks.include?(3)
       end
 
       # Something to clear a hazard with: the breeze for the acidic mist;
