@@ -55,6 +55,41 @@ RSpec.describe EO::Engine::Maintain::Signs do
     expect(kinds).to eq(%i[assume rapid rapid shout surge burst channel bless_902 bless_411 spell])
   end
 
+  describe 'incant args on a spell sign' do
+    let(:sign) { described_class.parse(['605 evoke']).first }
+
+    before do
+      me.define_singleton_method(:lore_ranks) { |_n| 50 }
+      world.group_nouns = %w[Sugiin]
+      spell(605, mana_cost: 5)
+    end
+
+    it 'keeps the evoke when grouped with the lore ranks' do
+      expect(sign.num).to eq(605)
+      expect(described_class.extra(world, sign)).to eq('evoke')
+    end
+
+    it 'casts plainly when solo or short on ranks' do
+      world.group_nouns = []
+      expect(described_class.extra(world, sign)).to be_nil
+      world.group_nouns = %w[Sugiin]
+      me.define_singleton_method(:lore_ranks) { |_n| 49 }
+      expect(described_class.extra(world, sign)).to be_nil
+    end
+
+    it 'waits for the evoke cost of Barkskin, not the cast cost' do
+      me.mana = 14
+      expect(due('605 evoke')).to be_nil
+      me.mana = 15
+      expect(due('605 evoke')).to eq(:cast)
+    end
+
+    it 'keeps other args as they are' do
+      expect(described_class.extra(world, described_class.parse(['520 fire']).first)).to eq('fire')
+      expect(described_class.extra(world, described_class.parse(['1712']).first)).to be_nil
+    end
+  end
+
   it 'assumes an aspect when 650 is ready and neither aspect is up or fully cooling down' do
     expect(due('650 panther evoke')).to be_nil
     spell(650)

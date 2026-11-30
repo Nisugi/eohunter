@@ -124,8 +124,29 @@ module EO::Engine
       #
       # @bigshot favor check
       FAVOR_CHECKED = [9805, 9806, 9816].freeze
+      # Group evokes need lore ranks; solo or short on ranks, a plain cast.
+      LORE_EVOKES = { 211 => [:slblessings, 25], 215 => [:slblessings, 35], 219 => [:slblessings, 50],
+                      506 => [:elair, 50], 605 => [:slblessings, 50] }.freeze
+      # Barkskin evoke costs 15, not the cast's 5; short on mana, the game takes nerve wounds.
+      EVOKE_COSTS = { 605 => 15 }.freeze
 
       module_function
+
+      # The incant args a spell sign is cast with: its own, less a group
+      # evoke that we are solo for or short the lore ranks of.
+      #
+      # @bigshot cast_signs
+      # @param world [World]
+      # @param sign [Sign]
+      # @return [String, nil]
+      def extra(world, sign)
+        args = sign.kind == :spell ? sign.args&.first : nil
+        lore, ranks = LORE_EVOKES[sign.num]
+        return args unless lore && args =~ /evoke/i
+        return nil if Array(world.group_nouns).empty? || world.me.lore_ranks(lore) < ranks
+
+        args
+      end
 
       # The profile's signs list as Signs, one per entry, kinds by the
       # patterns cast_signs matches: "650 <aspect> <aspect>", 515 or
@@ -146,7 +167,8 @@ module EO::Engine
           when /^909$/ then Sign.new(entry: entry, kind: :channel, num: 909)
           when /^902$/ then Sign.new(entry: entry, kind: :bless_902, num: 902)
           when /^411$/ then Sign.new(entry: entry, kind: :bless_411, num: 411)
-          else Sign.new(entry: entry, kind: :spell, num: entry.to_i)
+          # "520 fire", "605 evoke": number plus optional incant args
+          else Sign.new(entry: entry, kind: :spell, num: entry.to_i, args: [entry[/^\d+\s+(.+)$/, 1]&.strip])
           end
         end
       end
@@ -187,7 +209,7 @@ module EO::Engine
         # unguarded (check_902_411 9112) but self-paces on roundtime.
         when :bless_902, :bless_411
           next_bless_due(world, sign, state)
-        else spell_due(world, sign.num, policy, now: now, renewal_cost: renewal_cost)
+        else spell_due(world, sign.num, policy, now: now, renewal_cost: renewal_cost, extra: extra(world, sign))
         end
       end
 
@@ -317,8 +339,9 @@ module EO::Engine
       # @param policy [Policy] the maintain settings
       # @param now [Time] the clock, for the recast gap
       # @param renewal_cost [Integer] a Bard's song renewal cost, 0 otherwise
+      # @param extra [String, nil] the incant args, as #extra
       # @return [Symbol, nil] :cast, :wrack or nil
-      def spell_due(world, num, policy, now:, renewal_cost:)
+      def spell_due(world, num, policy, now:, renewal_cost:, extra: nil)
         me = world.me
         s = world.spell[num]
         return nil if s.nil? || !s.known?
@@ -326,7 +349,10 @@ module EO::Engine
         return nil if num == 9918
         return nil if VOLN_SYMBOLS.include?(num) && me.spell_active?(9012)
 
-        cost = s.mana_cost.to_i
+        evoke_cost = EVOKE_COSTS[num] if extra =~ /evoke/i
+        return nil if evoke_cost && me.mana < evoke_cost
+
+        cost = evoke_cost || s.mana_cost.to_i
         # a five mana penalty while 597 is up
         return nil if me.spell_active?(597) && cost.positive? && cost + 5 > me.mana
         return nil if COOLDOWN_SKIPS[num] && me.cooldown_active?(COOLDOWN_SKIPS[num])
@@ -784,7 +810,9 @@ module EO::Engine
 
       def cast_sign(world, sign)
         item = sign.kind == :bless_411 ? world.hands.right : nil
-        result = Actions::Cast.new(world, spell: sign.num, item: item).call
+        # bigshot cast_spell: a sign with incant args goes out as INCANT <num> <args>
+        extra = EO::Engine::Maintain::Signs.extra(world, sign)
+        result = Actions::Cast.new(world, spell: sign.num, item: item, extra: extra, incant: !extra.nil?).call
         Actions::WeaponBlessCheck.new(world, state: @state).call if %i[bless_902 bless_411].include?(sign.kind)
         result
       end

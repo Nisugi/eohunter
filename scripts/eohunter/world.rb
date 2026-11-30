@@ -755,6 +755,14 @@ module EO::Engine
       # @return [Integer]
       def blessings_ranks = @w.skills.slblessings.to_i
 
+      # @param name [Symbol] a Lich Skills reader, e.g. :slblessings, :elair
+      # @return [Integer] ranks in it, 0 when Lich has no such reader
+      def lore_ranks(name)
+        @w.skills.public_send(name).to_i
+      rescue StandardError
+        0
+      end
+
       # Lich's Injured: do our wounds and scars allow a cast, an active
       # Sigil of Determination counted. Lich may send an _injury query
       # when the injuries changed since it last looked, so this is a
