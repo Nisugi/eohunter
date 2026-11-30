@@ -122,6 +122,22 @@ module EO::Engine
     # @return [Boolean] true once `stop!` has been called
     def stopping? = @stopping
 
+    # The behavior in control cannot act muckled and we now are (a stun, a
+    # web): its action in flight gives up, so the next tick can choose
+    # Cleanse or Survival. Without it an attack sent before a stun waits
+    # the stun out inside its send, as bigshot's bs_put does, and nothing
+    # that could break the stun or stand us up gets a turn.
+    #
+    # @return [Boolean]
+    def yielding?
+      holder = @holder
+      return false if holder.nil? || holder.runs_muckled?
+
+      @world.me.muckled? ? true : false
+    rescue StandardError
+      false
+    end
+
     # Hold in place without tearing down the session. Independent owners
     # cannot release one another's holds; legacy calls own the manual hold.
     #

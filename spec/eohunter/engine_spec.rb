@@ -57,6 +57,32 @@ RSpec.describe EO::Engine::Engine do
     expect(ran).to eq([:maintain])
   end
 
+  # An attack sent before a stun waited the stun out inside its send:
+  # the engine's interrupt ends it, so Cleanse or Survival is chosen.
+  it 'yields the holder\'s action in flight when a stun lands' do
+    seen = []
+    engine = nil
+    engage = behavior(priority: 50, wants: true) do
+      seen << engine.yielding?
+      world.me[:muckled?] = true
+      seen << engine.yielding?
+    end
+    engine = described_class.new(world: world, behaviors: [engage], interval: 0)
+    engine.tick
+    expect(seen).to eq([false, true])
+  end
+
+  it 'does not yield a holder that runs muckled' do
+    seen = []
+    engine = nil
+    cleanse = behavior(priority: 5, wants: true) { seen << engine.yielding? }
+    allow(cleanse).to receive(:runs_muckled?).and_return(true)
+    engine = described_class.new(world: world, behaviors: [cleanse], interval: 0)
+    world.me[:muckled?] = true
+    engine.tick
+    expect(seen).to eq([false])
+  end
+
   it 'still runs the behaviors that get us out of the muckle' do
     ran = []
     cleanse = behavior(priority: 5, wants: true) { ran << :cleanse }
