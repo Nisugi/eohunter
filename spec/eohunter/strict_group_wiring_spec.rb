@@ -132,7 +132,7 @@ RSpec.describe 'strict movement entrypoint wiring' do
     end
     let(:profile) { EO::Engine::Profile.new({ 'group_strict_movement' => true }) }
     let(:behaviors) { { area: double(too_big?: false), rest: double, engage: double } }
-    let(:engine) { double('engine', on_tick: nil, stop!: nil, stop_reason: nil) }
+    let(:engine) { double('engine', on_tick: nil, on_trip: nil, stop!: nil, stop_reason: nil) }
 
     before do
       stub_const('EOHunter', adapter)

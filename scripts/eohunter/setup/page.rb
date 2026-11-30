@@ -72,7 +72,7 @@ module EO
         # A third element, :fold, keeps the group behind a button.
         'rest'      => [
           ['When to return', [%w[fried overkill lte_boost], %w[oom encumbered encumbrance_grace_seconds], 'wounded_eval',
-                              %w[creeping_dread crushing_dread], 'wot_poison', 'confusion']],
+                              %w[creeping_dread crushing_dread], 'wot_poison', 'confusion', 'watchdog_return']],
           ['Town rest', ['resting_room_id', 'return_waypoint_ids', 'resting_commands', 'resting_scripts',
                          %w[rest_till_exp rest_till_mana], %w[rest_till_spirit rest_till_percentstamina], 'after_town_rest']],
           ['Getting home', %w[fog_return custom_fog fog_optional fog_rift]],

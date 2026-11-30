@@ -125,6 +125,19 @@ RSpec.describe EO::Engine::Engine do
     expect(tripped.first[:line]).to eq('You are unable to do that.')
   end
 
+  it 'runs on when a trip is handled, and stops when it is not' do
+    failing = behavior(priority: 0, wants: true,
+                       result: EO::Engine::Actions::Result.new(status: :timeout, reason: :no_confirmation))
+    engine = described_class.new(world: world, behaviors: [failing], interval: 0, max_consecutive_failures: 3)
+    handled = []
+    engine.on_trip { |kind, _b| handled << kind; handled.size == 1 }
+    3.times { engine.tick }
+    expect(engine.stopping?).to be(false)
+    3.times { engine.tick }
+    expect(engine.stop_reason).to eq(:repeated_failures)
+    expect(handled).to eq(%i[repeated_failures repeated_failures])
+  end
+
   # A behavior that could not undo what it started (a killed child script
   # still running) says so with a fatal result: one is enough, since
   # every tick spent on the streak is another command beside the child.
