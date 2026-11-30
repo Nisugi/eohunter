@@ -581,7 +581,12 @@ module EOHunter
     aid = leader && profile['group_aid'] ? E::Cleanse::Aid::Link.new(name: Char.name, source: -> { leader.aid_roster }) : nil
     msg('info', 'Cleanse has nothing turned on for this hunt; set it on the Recovery page of ;eohunter setup.') if profile.recovery.empty? && !profile['troubadours_rally'] && aid.nil?
     cleanse = E::Behaviors::Cleanse.new(policy: cleanse_policy, travel: travel, aid: aid)
-    survival = E::Behaviors::Survival.new(policy: profile.survival_policy, resting: -> { rest.resting? })
+    muster = nil
+    # a kneeling group member is pulled up when we are about to move: Muster
+    # holding for them, or Rest walking
+    survival = E::Behaviors::Survival.new(policy: profile.survival_policy, resting: -> { rest.resting? },
+                                          moving: -> { muster&.reason == :member_down || rest.walking? },
+                                          pull_requests: -> { leader ? leader.pull_requests : {} })
     flee_policy = profile.flee_policy
     flee_policy.bandits = tracking.bandits?
     flee = E::Behaviors::Flee.new(policy: flee_policy, targets_policy: targets_policy, walker: walker,
@@ -614,8 +619,8 @@ module EOHunter
           !rest.resting? && !loot.looting? && !engage.owns_hands?(w) && !E::Wander::Predicates.fight_here?(w, targets_policy, wander_policy)
         end
       end
-      behaviors[:muster] = E::Behaviors::Muster.new(leader: leader, resting: -> { rest.resting? }, looting: -> { loot.looting? },
-                                                    fight: ->(w) { E::Wander::Predicates.fight_here?(w, targets_policy, wander_policy) })
+      behaviors[:muster] = muster = E::Behaviors::Muster.new(leader: leader, resting: -> { rest.resting? }, looting: -> { loot.looting? },
+                                                             fight: ->(w) { E::Wander::Predicates.fight_here?(w, targets_policy, wander_policy) })
     end
     behaviors
   end
@@ -747,7 +752,8 @@ module EOHunter
     aid = profile['group_aid'] ? E::Cleanse::Aid::Link.new(name: Char.name, source: -> { member.aid_roster }) : nil
     msg('info', 'Cleanse has nothing turned on for this hunt; set it on the Recovery page of ;eohunter setup.') if profile.recovery.empty? && !profile['troubadours_rally'] && aid.nil?
     cleanse = E::Behaviors::Cleanse.new(policy: cleanse_policy, travel: travel, aid: aid)
-    survival = E::Behaviors::Survival.new(policy: profile.survival_policy, resting: -> { orders.resting? }, follower: true)
+    survival = E::Behaviors::Survival.new(policy: profile.survival_policy, resting: -> { orders.resting? }, follower: true,
+                                          pull_requests: -> { member.pull_requests })
     flee = E::Behaviors::Flee.new(policy: profile.flee_policy, targets_policy: targets_policy, walker: walker,
                                   group_nouns: -> { world.group_nouns },
                                   wander_stance: wander_policy.wander_stance)
@@ -1156,7 +1162,8 @@ if mode == 'tail'
                                               rest_prep_done: behaviors[:rest].rest_prep_done,
                                               forced: behaviors[:rest].forced_reason, encumbrance: encumbrance,
                                               bounty: bounty_mode ? EO::Engine::Group.bounty_state(w) : nil,
-                                              aid: EO::Engine::Cleanse::Aid.own(w)))
+                                              aid: EO::Engine::Cleanse::Aid.own(w),
+                                              pull_wanted: behaviors[:survival].pull_wanted))
     if Time.now - checked_at > 5
       checked_at = Time.now
       engine.stop!(:leader_lost) unless member.leader_alive?
@@ -1241,7 +1248,7 @@ if leader
     # follower holds its signs for the refuge and both walks and casts
     # them with the leader before the last trip out.
     leader.publish(w, phase: rest.resting? ? :resting : :hunting, target: engage.target, signs: rest.signs_phase?,
-                      aid: EO::Engine::Cleanse::Aid.own(w))
+                      aid: EO::Engine::Cleanse::Aid.own(w), pull_wanted: behaviors[:survival].pull_wanted)
   end
   # the heartbeat again between ticks, so a blocking action never reads as a dead leader
   leader.keep_alive!

@@ -521,6 +521,15 @@ module EO::Engine
         true
       end
 
+      # Phases that walk the group somewhere.
+      WALKING = %i[leave waypoints resting_room rest_return rally hunting_room].freeze
+
+      # About to walk, or walking: a kneeling group member is pulled up
+      # (Survival's moving:), since they cannot follow from their knees.
+      #
+      # @return [Boolean]
+      def walking? = WALKING.include?(@phase)
+
       # Any phase but :hunting is a rest in progress.
       # @return [Boolean]
       def resting? = @phase != :hunting

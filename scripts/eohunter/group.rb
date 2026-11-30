@@ -233,10 +233,13 @@ module EO::Engine
     #   @return [Boolean] the rest policy's wounded check answered true
     # @!attribute bounty
     #   @return [Symbol, nil] :none, :hunting, :complete or :failed
+    # @!attribute pull_wanted
+    #   @return [Float, nil] Survival#pull_wanted: since when the follower,
+    #     down and no longer held, asks to be pulled
     # @!attribute at
     #   @return [Time, nil] when the report was made; the Hub stamps a nil
     Report = Struct.new(:name, :room, :rt, :hidden, :sneaky, :looting, :rest_prep_done, :rest_reason,
-                        :not_hunting_reason, :encumbrance_left, :wounded, :bounty, :aid, :at, keyword_init: true)
+                        :not_hunting_reason, :encumbrance_left, :wounded, :bounty, :aid, :pull_wanted, :at, keyword_init: true)
 
     # A member's bounty state for the report (the split plan's 3.1), from
     # Lich's Bounty task: :none, :hunting, :complete or :failed.
@@ -272,9 +275,10 @@ module EO::Engine
     # @param encumbrance [Rest::Encumbrance, nil] persistent follower weight filter
     # @param aid [Hash, nil] Cleanse::Aid.own: the remedies the follower can
     #   cast at others and the ailments only it can see
+    # @param pull_wanted [Float, nil] Survival#pull_wanted
     # @return [Report] the filled report
     def self.report(world, name:, rest_policy:, counters:, sneaky: false, looting: false, rest_prep_done: false, bounty: nil, forced: nil, now: Time.now,
-                    encumbrance: nil, aid: nil)
+                    encumbrance: nil, aid: nil, pull_wanted: nil)
       me = world.me
       overweight = encumbrance&.ready?(me.encumbrance_pct, threshold: rest_policy.encumbered_pct, looting: looting)
       Report.new(
@@ -284,7 +288,7 @@ module EO::Engine
         not_hunting_reason: Rest::Predicates.not_hunting_reason(me, rest_policy),
         encumbrance_left: rest_policy.encumbered_pct - me.encumbrance_pct.to_i,
         wounded: rest_policy.wounded ? (rest_policy.wounded.call ? true : false) : false,
-        bounty: bounty, aid: aid, at: now
+        bounty: bounty, aid: aid, pull_wanted: pull_wanted, at: now
       )
     end
 
@@ -973,15 +977,32 @@ module EO::Engine
       #   from it, where signs belong; false for the rest of the cycle
       # @param aid [Hash, nil] Cleanse::Aid.own for the leader; with it the
       #   state carries the group's aid roster
-      def publish(world, phase:, target: nil, signs: true, aid: nil)
+      # @param pull_wanted [Float, nil] the leader's own Survival#pull_wanted
+      def publish(world, phase:, target: nil, signs: true, aid: nil, pull_wanted: nil)
         return false if strict_movement? && !current_identity
 
         @last_state = {
           name: @name, room: world.room.id, phase: phase, looter: @looter, signs: signs,
           target: target && { id: target.id.to_s, name: target.name.to_s, noun: target.noun.to_s },
-          aid: aid && merge_aid(aid)
+          aid: aid && merge_aid(aid),
+          pull_wanted: merge_pull_wanted(pull_wanted)
         }
         @hub.heartbeat!(@last_state)
+      end
+
+      # Who in the group asks to be pulled, as last published: name =>
+      # since when. The leader's Survival reads the followers' asks from
+      # here too.
+      #
+      # @return [Hash{String => Float}]
+      def pull_requests = (@last_state && @last_state[:pull_wanted]) || {}
+
+      # The leader's own ask and each follower's last one.
+      def merge_pull_wanted(own)
+        asks = {}
+        asks[@name] = own if own
+        reports.each { |name, r| asks[name] = r.pull_wanted if r.respond_to?(:pull_wanted) && r.pull_wanted }
+        asks
       end
 
       # The group's aid roster as last published: name => { helps:, ailments: }.
@@ -1595,6 +1616,8 @@ module EO::Engine
       def looter = @state[:looter]
       # @return [Hash{String => Hash}] the group's aid roster from the last known state
       def aid_roster = @state[:aid] || {}
+      # @return [Hash{String => Float}] who asks to be pulled, name => since when
+      def pull_requests = @state[:pull_wanted] || {}
 
       # The leader's rooms, fetched once and kept.
       #
@@ -1914,7 +1937,7 @@ module EO::Engine
         reset_movement(world.room.id) if @movement_room != world.room.id
 
         @reason = if EO::Engine::Survival::Predicates.group_member_stunned?(world) then :member_stunned
-                  elsif EO::Engine::Survival::Predicates.group_member_down?(world) then :member_down
+                  elsif EO::Engine::Survival::Predicates.group_member_down?(world, kneeling: true) then :member_down
                   elsif @leader.roundtime? then :member_roundtime
                   elsif !@leader.all_present?(world) then :follower_missing
                   elsif strict_movement? then strict_reason(world)

@@ -38,6 +38,9 @@ module EO::Engine
 
     # A player status that means on the ground (bigshot).
     DOWN = /sitting|^lying|prone/
+    # On their knees (a fear leaves them there): only a group member, and
+    # only when we are about to move (Predicates.to_pull's moving:).
+    KNEELING = /kneeling/
     # A player status that Troubadour's Rally answers (bigshot).
     STUNNED = /webbed|sleeping|stunned|frozen|immobilized|held in place|horrified|staggered/i
 
@@ -54,11 +57,22 @@ module EO::Engine
       # @param policy [Policy]
       # @return [Array] the players to pull, in the room's order
       # @bigshot pull
-      def to_pull(world, policy)
-        players = Array(world.room.players).select { |p| p.status.to_s =~ DOWN && p.status.to_s !~ /dead|rooted/ && p.status.to_s !~ STUNNED }
+      # @param moving [Boolean] we are about to move: a kneeling group
+      #   member (a fear's knees) is pulled up too, never a passer-by
+      # @param refused [Array<String>] nouns our own PULL was refused on
+      #   ("You are unable to pull"): the room shows a kelp-rooted player
+      #   as only prone, so the refusal is the one sign of it
+      def to_pull(world, policy, moving: false, refused: [])
+        nouns = world.group_nouns
+        players = Array(world.room.players).select do |p|
+          status = p.status.to_s
+          next false if status =~ /dead|rooted/ || status =~ STUNNED
+          next false if refused.include?(p.noun.to_s)
+
+          status =~ DOWN || (moving && status =~ KNEELING && nouns.include?(p.noun.to_s))
+        end
         return players if policy.pull && Array(world.room.targets).any? { |t| t.type.to_s =~ /aggressive npc/ }
 
-        nouns = world.group_nouns
         players.select { |p| nouns.include?(p.noun.to_s) }
       end
 
@@ -99,10 +113,14 @@ module EO::Engine
       # A living group member on the ground: nobody walks off and leaves them.
       #
       # @param world [World]
+      # @param kneeling [Boolean] a kneeling one counts (about to move)
       # @return [Boolean]
-      def group_member_down?(world)
+      def group_member_down?(world, kneeling: false)
         nouns = world.group_nouns
-        Array(world.room.players).any? { |p| p.status.to_s =~ DOWN && p.status.to_s !~ /dead/ && nouns.include?(p.noun.to_s) }
+        Array(world.room.players).any? do |p|
+          status = p.status.to_s
+          (status =~ DOWN || (kneeling && status =~ KNEELING)) && status !~ /dead/ && nouns.include?(p.noun.to_s)
+        end
       end
 
       # In priority order: :dead, :trapped (an escape room), :deader (a dead
@@ -113,13 +131,13 @@ module EO::Engine
       # @param resting [Boolean] Rest holds the character
       # @param follower [Boolean] we follow a leader
       # @return [Symbol, nil] the first condition that holds, or nil
-      def reason(world, policy, resting: false, follower: false)
+      def reason(world, policy, resting: false, follower: false, moving: false, refused: [])
         me = world.me
         return :dead if me.dead?
         return :trapped if Actions::Escape.kind_for(world.room.title)
         return :deader if deader?(world, policy, follower: follower, resting: resting)
         return :prone if !me.standing? && !resting && !me.muckled?
-        return :pull if to_pull(world, policy).any?
+        return :pull if to_pull(world, policy, moving: moving, refused: refused).any?
 
         nil
       end
@@ -274,19 +292,40 @@ module EO::Engine
       # @param resting [#call] -> Boolean, true while Rest holds the character down
       # @param stance [#call] (name) -> Boolean
       # @param follower [Boolean] a follower never stops for a deader
-      def initialize(policy:, resting: nil, stance: nil, follower: false)
+      # @param moving [#call, nil] -> Boolean, we are about to move: a kneeling
+      #   group member is pulled up too
+      # @param pull_requests [#call, nil] -> Hash{String => Float}, the group's
+      #   members asking to be pulled, name => when they began asking
+      # @param clock [#call, nil] -> Float, seconds
+      def initialize(policy:, resting: nil, stance: nil, follower: false, moving: nil, pull_requests: nil, clock: nil)
         super()
         @policy = policy
         @resting = resting || -> { false }
+        @moving = moving || -> { false }
+        @pull_requests = pull_requests || -> { {} }
+        @clock = clock || -> { Time.now.to_f }
         @stance = stance
         @follower = follower
         @rooted = false
         @announced_dead = false
         @death_sent = false
-        Events.on(:rooted) { @rooted = true }
+        # noun => when our own PULL on them was refused
+        @refused = {}
+        @legs_held = false
+        @rooted_debuff_seen = false
+        @pull_wanted = nil
+        Events.on(:rooted) { @rooted = true; @legs_held = true }
         Events.on(:unrooted) { @rooted = false }
-        Events.on(:entered_room) { @rooted = false }
+        Events.on(:entered_room) { @rooted = false; @legs_held = false; @refused.clear }
       end
+
+      # When we began asking the group for a pull: down, held by nothing
+      # that refuses one, and unable to stand on our own (stunned, webbed,
+      # in roundtime). Nil while standing, rooted, or able to stand. A
+      # member whose PULL was refused before this time pulls once more.
+      #
+      # @return [Float, nil]
+      attr_reader :pull_wanted
 
       # The most urgent behavior there is.
       #
@@ -310,7 +349,10 @@ module EO::Engine
         # Alive again (on_death :depart/:quit keeps the engine running):
         # the next death is announced and acted on afresh.
         @announced_dead = @death_sent = false unless world.me.dead?
-        @reason = EO::Engine::Survival::Predicates.reason(world, @policy, resting: @resting.call, follower: @follower)
+        note_pull_wanted(world)
+        settle_refused(world)
+        @reason = EO::Engine::Survival::Predicates.reason(world, @policy, resting: @resting.call, follower: @follower,
+                                                                          moving: @moving.call, refused: @refused.keys)
         !@reason.nil?
       end
 
@@ -320,22 +362,74 @@ module EO::Engine
       # @param world [World]
       # @return [Actions::Result, nil]
       def tick(world)
-        case @reason || EO::Engine::Survival::Predicates.reason(world, @policy, resting: @resting.call, follower: @follower)
+        case @reason || EO::Engine::Survival::Predicates.reason(world, @policy, resting: @resting.call, follower: @follower,
+                                                                                moving: @moving.call, refused: @refused.keys)
         when :dead then died(world)
         when :trapped then Actions::Escape.new(world).call
         when :deader then deader(world)
         when :prone
           # Before the action, which blocks: the trace shows when it began.
           Events.emit(:standing, room: world.room.id)
-          Actions::Stand.new(world, stance: @stance, stand_stance: @policy.stand_stance).call
+          result = Actions::Stand.new(world, stance: @stance, stand_stance: @policy.stand_stance).call
+          @legs_held = true if result.respond_to?(:line) && result.line.to_s =~ LEGS_HELD
+          result
         when :pull
-          player = EO::Engine::Survival::Predicates.to_pull(world, @policy).first
+          player = EO::Engine::Survival::Predicates.to_pull(world, @policy, moving: @moving.call, refused: @refused.keys).first
+          return nil unless player
+
           Events.emit(:pulling, player: player.noun, status: player.status)
-          Actions::Pull.new(world, player: player).call
+          result = Actions::Pull.new(world, player: player).call
+          if result.respond_to?(:line) && result.line.to_s =~ PULL_REFUSED
+            @refused[player.noun.to_s] = @clock.call
+            Events.emit(:pull_refused, player: player.noun)
+          end
+          result
         end
       end
 
+      # The game's refusal of our PULL: something holds them down.
+      PULL_REFUSED = /^You are unable to pull/
+      # The game's refusal of our STAND: our legs are held.
+      LEGS_HELD = /You don't seem to be able to move(?: your legs)? to do that/
+
       private
+
+      # Keep #pull_wanted: the time we began needing a pull, held while
+      # we still do.
+      def note_pull_wanted(world)
+        me = world.me
+        if me.standing? || me.dead?
+          @legs_held = false
+          @rooted_debuff_seen = false
+          @pull_wanted = nil
+          return
+        end
+
+        # The Rooted debuff comes seconds after the root and goes when it
+        # ends; the refused STAND says so before the debuff does.
+        debuff = me.debuff_active?('Rooted')
+        @rooted_debuff_seen = true if debuff
+        if !debuff && @rooted_debuff_seen
+          @legs_held = false
+          @rooted_debuff_seen = false
+        end
+        held = debuff || @legs_held
+        wanted = !held && (me.muckled? || me.in_rt?)
+        @pull_wanted = wanted ? (@pull_wanted || @clock.call) : nil
+      end
+
+      # A refusal lasts until that player is up or gone, or asks for a pull
+      # after it.
+      def settle_refused(world)
+        return if @refused.empty?
+
+        down = Array(world.room.players).to_h { |p| [p.noun.to_s, p.status.to_s] }
+        asks = @pull_requests.call || {}
+        @refused.delete_if do |noun, at|
+          status = down[noun]
+          status.nil? || status !~ EO::Engine::Survival::DOWN || asks[noun].to_f > at
+        end
+      end
 
       # DEPART gives up the body and the chance of a resurrection, and QUIT
       # logs out: both are opt-in (depart_switch, dead_man_switch, each
