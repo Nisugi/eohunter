@@ -805,6 +805,18 @@ RSpec.describe EO::Engine::Behaviors::Assist do
     expect(assist.wants_control?(world)).to be false
   end
 
+  # Sugiin, at 2 hp and bleeding, started a cast that waited five seconds
+  # on its answer while the leader came for him.
+  it 'starts no fight while our own wounded_eval holds' do
+    wounded = false
+    hurt = described_class.new(member: member, wounded: -> { wounded },
+                               policy: EO::Engine::Engage::Policy.new(routines: { 'a' => ['attack'] }), targets_policy: tp)
+    hurt.attack!
+    expect(hurt.wants_control?(world)).to be true
+    wounded = true
+    expect(hurt.wants_control?(world)).to be false
+  end
+
   it 'stops fighting once the leader is resting, so the group can leave' do
     assist.attack!
     hub.heartbeat!(name: 'Lead', room: 1, phase: :resting, target: { id: '1' })
@@ -1317,12 +1329,19 @@ RSpec.describe EO::Engine::Behaviors::Rest, 'with a group' do
       expect(rest.reason).to eq('fried.')
     end
 
+    # The stunned member was the dying one: a fog takes them as they are,
+    # and a walk drags them.
+    it "does not wait on a wounded rest while a member is stunned, under wounded_return 'now'" do
+      policy.wounded_return = 'now'
+      hub.report('Bob', report('Bob', rest_reason: 'wounded.'))
+      room.players = [player('Bob', status: 'stunned')]
+      expect(rest.wants_control?(world)).to be true
+    end
+
     it 'waits on a wounded rest while a member is stunned' do
       hub.report('Bob', report('Bob', rest_reason: 'wounded.'))
       room.players = [player('Bob', status: 'stunned')]
       expect(rest.wants_control?(world)).to be false
-      room.players = [player('Bob')]
-      expect(rest.wants_control?(world)).to be true
     end
   end
 
@@ -1342,6 +1361,119 @@ RSpec.describe EO::Engine::Behaviors::Rest, 'with a group' do
     rest.tick(world)
     expect(orders_sent).to eq(%i[hunting_scripts_stop prep_rest unhide follow_now])
     expect(rest.phase).to eq(:fog)
+  end
+
+  # wounded_eval is the get-out signal: the followers' corpses and
+  # roundtime wait for no one.
+  it "leaves a wounded rest at once under wounded_return 'now', with no wait on the followers looting" do
+    policy.wounded_return = 'now'
+    hub.report('Bob', report('Bob', rest_reason: 'wounded.', looting: true))
+    rest.wants_control?(world)
+    rest.tick(world)
+    expect(rest.phase).to eq(:leave)
+  end
+
+  it 'waits for the followers looting before a wounded rest leaves' do
+    hub.report('Bob', report('Bob', rest_reason: 'wounded.', looting: true))
+    rest.wants_control?(world)
+    rest.tick(world)
+    expect(rest.phase).to eq(:wait_followers)
+  end
+
+  describe "a wounded rest with a member who cannot follow, under wounded_return 'now'" do
+    before do
+      policy.wounded_return = 'now'
+      hub.report('Bob', report('Bob', rest_reason: 'wounded.'))
+      room.players = [player('Bob', status: 'stunned')]
+    end
+
+    def leave
+      rest.wants_control?(world)
+      rest.tick(world)
+      rest.tick(world)
+    end
+
+    it 'drags them along on a walk home' do
+      policy.fog_return = 0
+      leave
+      expect(rest.phase).to eq(:collect)
+    end
+
+    it 'fogs with them as they are when the fog goes' do
+      allow(rest).to receive(:fog_now?).and_return(true)
+      leave
+      expect(rest.phase).to eq(:fog)
+    end
+
+    # The fog's own check, not a stand-in for it: the profile's method is
+    # one Lich knows and can afford, so the fog goes and nobody is dragged.
+    it 'fogs when Lich says the fog can go' do
+      stub_const('Lich::Gemstone::Fog', Module.new { def self.available?(method) = method == 1 })
+      leave
+      expect(rest.phase).to eq(:fog)
+      expect(rest.dragging).to be_nil
+    end
+
+    it 'lets go and fogs once they can follow again' do
+      allow(rest).to receive(:fog_now?).and_return(false)
+      fogged = []
+      rest.instance_variable_set(:@fog, ->(_p, _r) { fogged << true; true })
+      seen = []
+      EO::Engine::Events.on(:body_released) { |e| seen << e.data[:name] }
+      leave
+      rest.tick(world) # group them and drag
+      expect(rest.dragging).to eq('Bob')
+      rest.tick(world) # the fog is passed by: walking
+      expect(fogged).to be_empty
+      room.players = [player('Bob')]
+      rest.tick(world)
+      expect(rest.dragging).to be_nil
+      expect(seen).to eq(['Bob'])
+      expect(rest.phase).to eq(:fog)
+      rest.tick(world)
+      expect(fogged).to eq([true])
+    ensure
+      EO::Engine::Events.reset!
+    end
+
+    it 'holds aid to others while getting out, until a drag will not come' do
+      hub.report('Bob', report('Bob', rest_reason: 'wounded.', wounded: true))
+      allow(rest).to receive(:fog_now?).and_return(false)
+      expect(rest.getting_out?).to be true
+      leave
+      rest.tick(world) # group them and drag
+      rest.drag_stuck!
+      rest.tick(world)
+      expect(rest.getting_out?).to be false
+    end
+
+    it 'holds aid to others while the fog can go' do
+      hub.report('Bob', report('Bob', rest_reason: 'wounded.', wounded: true))
+      allow(rest).to receive(:fog_now?).and_return(true)
+      rest.instance_variable_set(:@drag_refused, true)
+      expect(rest.getting_out?).to be true
+    end
+
+    it 'fogs when the walk home has no way, and never says it is stuck' do
+      ready = [false]
+      allow(rest).to receive(:fog_now?) { ready.first }
+      fogged = []
+      rest.instance_variable_set(:@fog, ->(_p, _r) { fogged << true; true })
+      rest.instance_variable_set(:@travel, ->(_r) { fogged.any? })
+      policy.return_waypoints = []
+      stuck = []
+      EO::Engine::Events.on(:rest_stuck) { |e| stuck << e.data[:room] }
+      leave
+      rest.tick(world) # group them and drag
+      expect(rest.dragging).to eq('Bob')
+      ready[0] = true
+      20.times { rest.tick(world) }
+      expect(fogged).to eq([true])
+      expect(rest.dragging).to be_nil
+      expect(stuck).to be_empty
+    ensure
+      EO::Engine::Events.reset!
+    end
   end
 
   it 'gathers after each waypoint and at the resting room, preps quietly first, then waits for everyone rested' do

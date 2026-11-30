@@ -26,9 +26,17 @@ module EO::Engine
       :resting_room, :return_waypoints, :hunting_room, :rally_rooms,
       :fog_return, :fog_optional, :fog_rift, :custom_fog,
       :resting_commands, :resting_scripts, :hunting_prep_commands, :hunting_scripts,
-      :wander_stance, :rest_interval, :sneaky, :encumbrance_grace, :sites, :preparations,
+      :wander_stance, :rest_interval, :sneaky, :encumbrance_grace, :sites, :preparations, :wounded_return,
       keyword_init: true
     ) do
+      # wounded_return 'now': a wounded member is the signal to leave, and
+      # the group goes as it is.
+      # @return [Boolean]
+      def wounded_now? = wounded_return.to_s == 'now'
+      # wounded_return 'loot' (and blank): a wounded rest still gives the
+      # room a final loot when nothing hostile in it can act.
+      # @return [Boolean]
+      def wounded_loot? = !%w[now wait].include?(wounded_return.to_s)
       # The fried threshold; 101 (never) when the profile leaves it blank.
       # @return [Integer] mind percentage
       def fried_pct     = (fried || 101).to_i
@@ -555,6 +563,7 @@ module EO::Engine
         @stuck = nil
         @attempts = 0
         @stranded = false
+        @fog_tried = false
         @buff_serviced = false
         @buff_gate_started = nil
         @signs_ordered_at = nil
@@ -576,6 +585,24 @@ module EO::Engine
       # @return [String] the reason
       def after_room_clear!(reason)
         @pending_death = reason
+      end
+
+      # Phases past the way out: the group is safe, cleansing is welcome.
+      OUT = %i[waypoints resting_room resting_prep resting_prep_own rested rest_return resting].freeze
+
+      # A member's wounded_eval holds and the way out needs nobody to move
+      # on their own: the fog carries the group, or the leader drags who
+      # cannot follow. Cleanse's aid to others waits until we are out; a
+      # drag that would not come lets it work again, so they can walk.
+      # Only under wounded_return 'now'.
+      #
+      # @return [Boolean]
+      def getting_out?
+        return false unless @policy.wounded_now?
+        return false unless grouped? && @group.any_wounded?
+        return false if OUT.include?(@phase)
+
+        fog_now? || !@drag_refused
       end
 
       # Phases that walk the group somewhere.
@@ -900,8 +927,10 @@ module EO::Engine
       # The followers' reasons join ours. A profile can return when any
       # member, every live member, or designated members reach their own
       # fried thresholds. Other rest reasons always apply group-wide.
-      # A wounded rest waits while a member is stunned. Ours names the
-      # rest, else the first follower's.
+      # A wounded rest waits while a member is stunned (bigshot), except
+      # under wounded_return 'now': a fog takes the whole group as it is,
+      # and a walk drags whoever cannot follow (step_leave). Ours names
+      # the rest, else the first follower's.
       def group_reason(world, own)
         reasons = @group.rest_reasons
         reasons[@group.name] = own if own
@@ -910,7 +939,9 @@ module EO::Engine
         list = reasons.values
         fried_names = reasons.filter_map { |name, reason| name if reason.to_s =~ /fried/ }
         return nil if list.all? { |reason| reason.to_s =~ /fried/ } && !@group.fried_rest?(fried_names)
-        return nil if list.any? { |r| r.to_s =~ /wounded/ } && EO::Engine::Survival::Predicates.group_member_stunned?(world)
+        if !@policy.wounded_now? && list.any? { |r| r.to_s =~ /wounded/ } && EO::Engine::Survival::Predicates.group_member_stunned?(world)
+          return nil
+        end
 
         own || reasons.map { |n, r| "#{n}: #{r}" }.join(', ')
       end
@@ -934,17 +965,18 @@ module EO::Engine
         @remaining = nil
         @rested_emitted = false
         @stranded = false
+        @fog_tried = false
         @buff_serviced = false
         @buff_gate_started = nil
         @stuck = nil
         @any_wounded = @reason.to_s =~ /wounded/ || (grouped? && @group.any_wounded?) ? true : false
-        @phase = grouped? ? :wait_followers : :leave
+        @drag_refused = false
+        # wounded_return 'now': no wait on the followers' looting or
+        # roundtime, the group goes as it is
+        @phase = grouped? && !(@any_wounded && @policy.wounded_now?) ? :wait_followers : :leave
         # should_rest? 9041 gives a final loot for these reasons and never
-        # when wounded. A wounded rest here loots too when nothing hostile
-        # in the room can act (each one dead or muckled): the corpses take
-        # seconds, and bigshot's rule left them behind with no one in
-        # danger. Anything able to fight and the group leaves at once. (An ambusher here is Flee's, which
-        # outranks Rest; the claim is Loot's own check.)
+        # when wounded; wounded_return says otherwise (final_loot?). (The
+        # claim is Loot's own check.)
         if @loot && final_loot?(world)
           @loot.final!
           @final_loot_ticks = 0
@@ -953,11 +985,19 @@ module EO::Engine
         nil
       end
 
-      # A final loot for this rest: wounded, only when nothing hostile here
-      # can act (dead, gone or muckled); otherwise for FINAL_LOOT_REASONS.
+      # A final loot for this rest: for FINAL_LOOT_REASONS; wounded, by
+      # wounded_return. 'loot' loots when nothing hostile here can act
+      # (dead, gone or muckled): the corpses take seconds, and bigshot's
+      # rule left them behind with no one in danger. 'wait' is bigshot's
+      # rule and 'now' leaves at once: neither loots. (An ambusher here is
+      # Flee's, which outranks Rest.)
       def final_loot?(world)
         return @reason.to_s.match?(FINAL_LOOT_REASONS) unless @any_wounded
 
+        unless @policy.wounded_loot?
+          Events.emit(:final_loot_skipped, reason: :wounded)
+          return false
+        end
         threats = Array(world.room&.targets).count { |t| t.status.to_s !~ HARMLESS }
         Events.emit(:final_loot_skipped, reason: :hostiles_here, count: threats) if threats.positive?
         threats.zero?
@@ -1008,10 +1048,25 @@ module EO::Engine
             # 7513-7514; the pulls are Survival's
             @group.order(:unhide, room: world.room.id)
             @group.order(:follow_now, room: world.room.id)
+            drag_who_cannot_follow(world) if @any_wounded && @policy.wounded_now? && !fog_now?
           end
         end
         Actions::Result.new(status: :success)
       end
+
+      # A wounded walk home: a member stunned, webbed or down cannot follow,
+      # and anyone can be dragged, so the leader drags them along (the dead
+      # member's drag, start_drag) rather than wait.
+      def drag_who_cannot_follow(world)
+        name = EO::Engine::Survival::Predicates.group_member_held(world)
+        return unless name
+
+        @collect = { name: name, room: world.room.id, ways: ['drag'], held: true }
+        @phase = to_fog
+      end
+
+      # The fog goes now: wanted for this rest and castable.
+      def fog_now? = ::EO.fog_wanted?(@policy.fog_return, optional: @policy.fog_optional, reason: @reason || 'wounded.') && @fog_ready.call(@policy)
 
       # The hunting teardown alone, no phase change: a follower runs it on
       # the leader's hunting_scripts_stop and stays where the leader's
@@ -1041,6 +1096,8 @@ module EO::Engine
         @collect = nil
         return nil if @drag # walking, the body dragged
         return nil unless collected || ::EO.fog_wanted?(@policy.fog_return, optional: @policy.fog_optional, reason: @reason)
+
+        @fog_tried = true
         if @policy.fog_return.to_i == CUSTOM_FOG
           @fog_start = world.room.uid
           @remaining = nil
@@ -1096,7 +1153,7 @@ module EO::Engine
       # Hands empty, DRAG them, and walk: the fog step lets a drag by.
       def start_drag(world)
         @hands.call(:empty)
-        @drag = { name: @collect[:name], room: @collect[:room], ways: @collect[:ways] }
+        @drag = { name: @collect[:name], room: @collect[:room], ways: @collect[:ways], held: @collect[:held] }
         @collect = nil
         watch_drag
         Actions::Command.new(world, command: "drag #{@drag[:name]}").call
@@ -1110,6 +1167,7 @@ module EO::Engine
         return nil unless @drag
 
         if @drag[:stuck]
+          @drag_refused = true if @drag[:held]
           EO::Engine::Travel.cancel(self)
           @collect = { name: @drag[:name], room: world.room&.id, ways: @drag[:ways] }
           end_drag(world)
@@ -1117,8 +1175,27 @@ module EO::Engine
           next_way(world)
           return Actions::Result.new(status: :failed, reason: :drag_stuck)
         end
+        return release_drag(world) if @drag[:held] && %i[waypoints resting_room stuck].include?(@phase) && everyone_can_follow?(world)
+
         end_drag(world) if %i[resting_prep resting_prep_own rested resting].include?(@phase)
         nil
+      end
+
+      # Nobody in the group here is stunned, webbed or down any longer.
+      def everyone_can_follow?(world) = EO::Engine::Survival::Predicates.group_member_held(world).nil?
+
+      # The member dragged because they could not follow can follow again:
+      # let go, stop walking, and go home as the rest would, by the fog.
+      def release_drag(world)
+        name = @drag[:name]
+        EO::Engine::Travel.cancel(self)
+        end_drag(world)
+        @remaining = nil
+        @stuck = nil
+        @attempts = 0
+        @phase = :fog
+        Events.emit(:body_released, name: name)
+        Actions::Result.new(status: :success)
       end
 
       # DRAG STOP, the hook off, the hands back.
@@ -1210,6 +1287,7 @@ module EO::Engine
 
         @attempts = 0
         return body_unreachable(room) if @phase == :collect
+        return fog_instead(world) if next_phase == :resting_prep && !@fog_tried && fog_now?
 
         Events.emit(:rest_stuck, room: room)
         # a retry that fails again keeps its count
@@ -1225,6 +1303,16 @@ module EO::Engine
         Events.emit(:body_unreachable, name: @collect[:name], room: room)
         @collect = nil
         @phase = :fog
+        Actions::Result.new(status: :failed, reason: :unreachable)
+      end
+
+      # The walk home found no way, and the fog has not gone this rest (a
+      # drag was walking in its place): let go of the drag and fog.
+      def fog_instead(world)
+        end_drag(world) if @drag
+        @stuck = nil
+        @phase = :fog
+        Events.emit(:fog_fallback, here: world.room&.id)
         Actions::Result.new(status: :failed, reason: :unreachable)
       end
 

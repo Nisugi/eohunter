@@ -2382,10 +2382,12 @@ module EO::Engine
     # @bigshot :ATTACK loop, leader present, should_flee?
     class Assist < Engage
       # @param member [Group::Member] the link to the leader
+      # @param wounded [#call, nil] our own wounded_eval; nil, never wounded
       # @param opts [Hash] Engage's own arguments (policy, targets_policy, ...)
-      def initialize(member:, **opts)
+      def initialize(member:, wounded: nil, **opts)
         super(**opts)
         @member = member
+        @wounded = wounded
         @attacking = false
       end
 
@@ -2404,13 +2406,15 @@ module EO::Engine
       # Only after an attack order, with the leader here and a target
       # to take, and not once the leader is resting: it waits for our
       # roundtime to clear before it leads us out, and a fight never lets
-      # it clear.
+      # it clear. Never wounded: the report has told the leader to get us
+      # out, and a cast that waits on its answer only costs us the time.
       #
       # @param world [World]
       # @return [Boolean]
       def wants_control?(world)
         settle_refusals(world)
         return false unless @attacking
+        return false if @wounded&.call
         return false unless leader_here?(world)
         return false if @member.leader_phase == :resting
 

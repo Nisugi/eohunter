@@ -590,13 +590,14 @@ module EOHunter
     rest = E::Behaviors::Rest.new(policy: rest_policy, counters: counters, loot: loot, group: leader,
                                   scripts: scripts, travel: travel, buffs: buffs)
     cleanse_policy = profile.recovery_policy
-    aid = leader && profile['group_aid'] ? E::Cleanse::Aid::Link.new(name: Char.name, source: -> { leader.aid_roster }) : nil
+    # no aid to others while a wounded member is being got out (Rest#getting_out?)
+    aid = leader && profile['group_aid'] ? E::Cleanse::Aid::Link.new(name: Char.name, source: -> { rest.getting_out? ? {} : leader.aid_roster }) : nil
     msg('info', 'Cleanse has nothing turned on for this hunt; set it on the Recovery page of ;eohunter setup.') if profile.recovery.empty? && !profile['troubadours_rally'] && aid.nil?
     cleanse = E::Behaviors::Cleanse.new(policy: cleanse_policy, travel: travel, aid: aid)
     muster = nil
     # a kneeling group member is pulled up when we are about to move: Muster
     # holding for them, or Rest walking
-    survival = E::Behaviors::Survival.new(policy: profile.survival_policy, resting: -> { rest.resting? },
+    survival = E::Behaviors::Survival.new(policy: profile.survival_policy, resting: -> { rest.resting? }, getting_out: -> { rest.getting_out? },
                                           moving: -> { muster&.reason == :member_down || rest.walking? },
                                           pull_requests: -> { leader ? leader.pull_requests : {} })
     flee_policy = profile.flee_policy
@@ -920,7 +921,9 @@ module EOHunter
     loot = E::Behaviors::Loot.new(policy: profile.loot_policy, targets_policy: targets_policy, rest_policy: rest_policy,
                                   wander_stance: wander_policy.wander_stance,
                                   counters: counters, follower: true, scripts: scripts)
-    assist = E::Behaviors::Assist.new(member: member, policy: profile.engage_policy, targets_policy: targets_policy, wander_policy: wander_policy,
+    # wounded_return 'now': wounded, we start no fight while the leader gets us out
+    assist = E::Behaviors::Assist.new(member: member, wounded: (rest_policy.wounded if rest_policy.wounded_now?),
+                                      policy: profile.engage_policy, targets_policy: targets_policy, wander_policy: wander_policy,
                                       mstrike_policy: profile.mstrike_policy, maintain_state: maintain_state)
     follow = E::Behaviors::Follow.new(member: member, travel: travel, wander_stance: wander_policy.wander_stance)
     orders = E::Behaviors::Orders.new(member: member, policy: rest_policy, counters: counters, assist: assist, follow: follow, loot: loot,

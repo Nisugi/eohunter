@@ -76,7 +76,7 @@ module EO::Engine
       'independent_travel' => [:bool, false], 'independent_return' => [:bool, false], 'group_deader' => [:bool, false], 'group_member_died' => [:string, 'leave'], 'group_bring_by' => [:string, 'fog_drag'],
       'ma_looter' => [:string, nil], 'final_looter' => [:string, nil], 'never_loot' => [:split_xx, []], 'random_loot' => [:bool, false], 'quiet_followers' => [:bool, true],
       'group_fried_trigger' => [:split, ['any']], 'group_strict_movement' => [:bool, false],
-      'watchdog_return' => [:bool, false]
+      'watchdog_return' => [:bool, false], 'wounded_return' => [:string, 'loot']
     }.freeze
 
     # The profile's name (the YAML's basename) and every RULES key with
@@ -208,7 +208,8 @@ module EO::Engine
         fog_rift: self['fog_rift'], custom_fog: self['custom_fog'],
         resting_commands: self['resting_commands'], resting_scripts: self['resting_scripts'],
         hunting_prep_commands: self['hunting_prep_commands'], hunting_scripts: self['hunting_scripts'], preparations: preparations,
-        wander_stance: self['wander_stance'], rest_interval: 30, sneaky: self['sneaky_sneaky']
+        wander_stance: self['wander_stance'], rest_interval: 30, sneaky: self['sneaky_sneaky'],
+        wounded_return: self['wounded_return']
       )
     end
 
