@@ -117,6 +117,7 @@ module EO::Engine
         /^dislodge\s?(.*)/,
         /^force\s+(.*)\s+(?:till|until)\s+(\d+)/i,
         /^eachtarget\s+(.*)/i,
+        /^reverb\s+(\d+)\s+(\d+)/,
         PREFIX
       ].freeze
 
@@ -177,6 +178,7 @@ module EO::Engine
         when /^dislodge\s?(.*)/ then Actions::Dislodge.new(world, target: target, state: state, locations: Regexp.last_match(1)).call
         when /^force\s+(.*)\s+(?:till|until)\s+(\d+)/i then force(engage, world, Regexp.last_match(1), Regexp.last_match(2).to_i, line)
         when /^eachtarget\s+(.*)/i then each_target(engage, world, Regexp.last_match(1), line)
+        when /^reverb\s+(\d+)\s+(\d+)/ then reverb(engage, world, Regexp.last_match(1).to_i, Regexp.last_match(2).to_i)
         when PREFIX then prefixed(engage, world, Regexp.last_match(1), Regexp.last_match(2), line)
         end
       end
@@ -331,6 +333,26 @@ module EO::Engine
         return Actions::Result.new(status: :skipped, reason: :condition, line: blocked) if blocked
 
         Actions::Result.new(status: :failed, reason: :no_target)
+      end
+
+      # Pixie's Mischief: a debuff cast with no reverberation set becomes
+      # one, and each debuff after it casts the reverberation too.
+      # `reverb 607 611` keeps 611 set and casts 607 once it is: with
+      # Reverberation of 611's spell up, 607; with another one up, GEM
+      # ACTIVATE PIXIE lets it go and 611 is cast to be set; with none, 611.
+      #
+      # @param engage [Behaviors::Engage]
+      # @param world [World]
+      # @param cast [Integer] the spell to cast once +keep+ is set
+      # @param keep [Integer] the spell to keep as the reverberation
+      # @return [Actions::Result] the cast's
+      def reverb(engage, world, cast, keep)
+        name = world.spell[keep]&.name.to_s
+        me = world.me
+        return engage.spell(world, 'incant', cast, '') if !name.empty? && me.buff_matching?(/\AReverberation of #{Regexp.escape(name)}\z/i)
+
+        Actions::Command.new(world, command: 'gem activate pixie').call if me.buff_matching?(/\AReverberation of /i)
+        engage.spell(world, 'incant', keep, '')
       end
     end
   end
