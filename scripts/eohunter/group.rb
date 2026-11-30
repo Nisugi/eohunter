@@ -2344,13 +2344,16 @@ module EO::Engine
       def stand_down! = @attacking = false
 
       # Only after an attack order, with the leader here and a target
-      # to take.
+      # to take, and not once the leader is resting: it waits for our
+      # roundtime to clear before it leads us out, and a fight never lets
+      # it clear.
       #
       # @param world [World]
       # @return [Boolean]
       def wants_control?(world)
         return false unless @attacking
         return false unless leader_here?(world)
+        return false if @member.leader_phase == :resting
 
         !next_target(world).nil?
       end

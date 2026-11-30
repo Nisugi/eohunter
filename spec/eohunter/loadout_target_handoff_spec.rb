@@ -189,7 +189,7 @@ RSpec.describe 'Loadout target handoff' do
   end
 
   context 'as a follower' do
-    let(:member) { double('Member', leader_name: 'Leader', leader_target: { id: '1' }) }
+    let(:member) { double('Member', leader_name: 'Leader', leader_target: { id: '1' }, leader_phase: :hunting) }
     let(:combat_policy) { EO::Engine::Engage::Policy.new(routines: { 'a' => ['attack'], 'b' => ['wield maul', 'attack'] }) }
     let(:engage) do
       EO::Engine::Behaviors::Assist.new(member: member, policy: combat_policy, targets_policy: targets_policy, stance: ->(_) { true })

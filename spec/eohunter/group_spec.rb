@@ -776,6 +776,13 @@ RSpec.describe EO::Engine::Behaviors::Assist do
     expect(assist.wants_control?(world)).to be false
   end
 
+  it 'stops fighting once the leader is resting, so the group can leave' do
+    assist.attack!
+    hub.heartbeat!(name: 'Lead', room: 1, phase: :resting, target: { id: '1' })
+    member.leader_state
+    expect(assist.wants_control?(world)).to be false
+  end
+
   it 'takes the leader\'s live target and never starts an independent fight' do
     assist.attack!
     expect(assist.send(:next_target, world).id).to eq('1')
