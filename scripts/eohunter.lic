@@ -16,6 +16,10 @@
     ;eohunter <profile> tail [uri]         follow a leader (the rally whisper names the uri)
     ;eohunter bounty [<creature>] [head|tail]   ebounty's hunt child, as "bigshot bounty": the profile
                                            ebounty put in UserVars.op, its bounty_eval, exit at rest
+    ;eohunter bounties [dry]               run the bounty cycle itself on ebounty's settings (solo)
+    ;eohunter bounties set [<name> <value>]  the chain settings: chain_planar, chain_order,
+                                           chain_elemental, fill_head (on/off), chain_reducers
+                                           (longterm spirit), heal_first_health (percent)
     ;eohunter setup                        open the hunt editor in the WebUI
     ;eohunter reload                       drop what is loaded, so the next run reads the files fresh
     ;eohunter <profile> debug[=<cat>,..]   hunt with the debug trace on (every category, or these)
@@ -283,8 +287,12 @@ module EOHunter
   # running hunt.
   #
   # @param engine [E::Engine]
-  # @return [E::Trace::Session]
-  def self.trace(engine)
+  # @param exit_hook [Boolean] tear down at the script's exit; false hands the
+  #   teardown back, for a driver that runs one engine after another
+  # @param remind [Boolean] say now that the trace file is on
+  # @return [E::Trace::Session, Proc] the session, or the teardown
+  #   (final: whether to remind about the file once more)
+  def self.trace(engine, exit_hook: true, remind: true)
     file = nil
     feed = false
     front = ->(line) { Lich::Messaging.mono("eohunter| #{line}") unless file }
@@ -321,13 +329,14 @@ module EOHunter
     sync.call(session.settings)
     session.install!(engine)
     session.note("eohunter #{E::VERSION} #{Char.name}: #{E::Trace::Settings.describe(session.settings)}")
+    remind_now = remind
     remind = lambda do
       next unless session.settings['on'] && session.settings['file']
 
       msg('warn', "debug trace to file is on: #{trace_path}")
       msg('warn', '  ;eohunter debug file   turns the file off;  ;eohunter debug off   the trace')
     end
-    remind.call
+    remind.call if remind_now
     engine.on_tick do
       next unless session.configure(CharSettings['debug'])
 
@@ -336,12 +345,15 @@ module EOHunter
       msg('info', E::Trace::Settings.describe(session.settings))
       remind.call
     end
-    before_dying do
+    finish = lambda do |final: true|
       session.note("engine stopped: #{engine.stop_reason || '-'}")
       session.uninstall!
-      remind.call
+      remind.call if final
       sync.call(E::Trace::Settings::DEFAULT)
     end
+    return finish unless exit_hook
+
+    before_dying { finish.call }
     session
   end
 
@@ -607,7 +619,8 @@ module EOHunter
     wander = E::Behaviors::Wander.new(policy: wander_policy, targets_policy: targets_policy, walker: walker,
                                       area: area, tracking: tracking, travel: travel, state: engage_state, movement: leader)
     behaviors = { survival: survival, cleanse: cleanse, flee: flee, rest: rest, loot: loot, loadout: loadout,
-                  maintain: maintain, engage: engage, wander: wander, area: area, rest_policy: rest_policy }
+                  maintain: maintain, engage: engage, wander: wander, area: area, rest_policy: rest_policy,
+                  targets_policy: targets_policy }
     if leader
       if profile['group_strict_movement']
         leader.movement_idle = lambda do |w|
@@ -618,6 +631,172 @@ module EOHunter
                                                     fight: ->(w) { E::Wander::Predicates.fight_here?(w, targets_policy, wander_policy) })
     end
     behaviors
+  end
+
+  # ;eohunter bounties: the bounty cycle as the driver, one engine per
+  # profile. The town phases run under the default profile's engine; a
+  # hunt rebuilds the engine from the task's profile, rewritten for the
+  # task (Objective::Bounty.hunt_profile), and Rest walks out to it. The
+  # Bounty behavior is one object across the engines, so its phase
+  # carries over. Settings are ebounty's for now. Solo only.
+  #
+  # The chain settings (Objective::Bounty::Policy's chain_*), kept in
+  # their own file until eohunter has its own bounty settings.
+  BOUNTY_CHAIN = { chain_planar: false, chain_order: false, chain_elemental: false, chain_reducers: [], fill_head: false,
+                   heal_first_health: 50, rescue_disablers: true, rescue_min_mana: 0, rescue_disabler: 0 }.freeze
+
+  # @return [Hash{Symbol => Object}] the saved chain settings over the defaults
+  def self.bounty_chain = BOUNTY_CHAIN.merge((EO::Settings.load_profile('eohunter_bounty') || {}).transform_keys(&:to_sym).slice(*BOUNTY_CHAIN.keys))
+
+  # ;eohunter bounties set <name> <value...>, or the settings with none.
+  #
+  # @param words [Array<String>]
+  # @return [void]
+  def self.bounty_chain_set(words)
+    settings = bounty_chain
+    if words.empty?
+      settings.each { |k, v| msg('info', "#{k}: #{v.is_a?(Array) ? v.join(' ') : v}") }
+      return
+    end
+    EO::Settings.update_from_words(words, settings, say: ->(kind, text) { msg(kind, text.strip) }) do |changed|
+      unknown = Array(changed[:chain_reducers]).map(&:to_s) - %w[longterm spirit]
+      raise ArgumentError, "chain_reducers takes longterm and spirit, not #{unknown.join(' ')}" unless unknown.empty?
+
+      EO::Settings.save_profile('eohunter_bounty', changed)
+    end
+  rescue ArgumentError => e
+    msg('error', e.message)
+  end
+
+  # @param world [E::World]
+  # @param dry [Boolean] report the settings and the task, do not run
+  # @return [Symbol, nil] why the cycle stopped
+  def self.run_bounties(world, dry: false)
+    load File.join(SCRIPT_DIR, 'eohunter', 'objective.rb')
+    load File.join(SCRIPT_DIR, 'eohunter', 'setup', 'composition.rb')
+    raw_settings = EO::Settings.load_profile('ebounty')
+    if raw_settings.nil?
+      msg('error', 'bounties: no ebounty settings; set them up with ;ebounty setup')
+      return nil
+    end
+    policy = E::Objective::Bounty::Policy.from(raw_settings, uid_ids: ->(uid) { world.uid_ids(uid) })
+    bounty_chain.each { |key, value| policy[key] = key == :chain_reducers ? Array(value).map(&:to_s) : value }
+    if policy.default_profile.nil?
+      msg('error', 'bounties: ebounty has no default profile; the town errands run under it')
+      return nil
+    end
+    read = lambda do |name, **task|
+      raw = EO::HunterSetup::Composition.read_profile(profile_path(name))
+      E::Profile.new(E::Objective::Bounty.hunt_profile(raw, **task), name: name, uid_ids: ->(uid) { world.uid_ids(uid) })
+    end
+    profile = read.call(policy.default_profile)
+    policy.fried = profile['fried']
+    msg('info', "bounties: #{policy.types.join(', ')}; town profile #{profile.name}; task: #{world.bounty_text}")
+    msg('info', "chain: planar #{policy.chain_planar}, order #{policy.chain_order}, elemental #{policy.chain_elemental}, " \
+                "reducers #{policy.chain_reducers.empty? ? 'none' : policy.chain_reducers.join(', ')}")
+    msg('info', "fill_head #{policy.fill_head}, heal first below #{policy.heal_first_health}% health")
+    return nil if dry
+
+    engine = nil
+    current = nil
+    request = nil
+    stopped = nil
+    bounty = E::Behaviors::Bounty.new(
+      policy: policy,
+      hooks: {
+        switch: lambda do |name, **task|
+          request = [name, task]
+          engine&.stop!(:switch_profile)
+        end,
+        rest: -> { engine&.behaviors&.find { |b| b.is_a?(E::Behaviors::Rest) } },
+        home: -> { EO.go2(profile['resting_room_id'].to_s) if profile['resting_room_id'] },
+        # Rest's own reason not to hunt yet, nil when a hunt may start
+        ready: -> { current && E::Rest::Predicates.not_hunting_reason(world.me, current[:rest_policy], mind: false) },
+        # whether the hunt will fight a creature in the room
+        fights: ->(w) { current ? E::Targets.candidates(w.room.targets, current[:targets_policy]).any? : false },
+        # the creatures TARGET refused, learned across hunts (CharSettings)
+        untargetable: -> { Array(CharSettings['untargetable']) },
+        stop: lambda do |reason|
+          stopped = reason
+          engine&.stop!(reason)
+        end
+      }
+    )
+    finish_trace = nil
+    first = true
+    before_dying do
+      engine&.stop!(:script_killed)
+      finish_trace&.call
+    ensure
+      E::Watch.uninstall!
+      E::Events.reset!
+      E::Actions::Base.interrupt = nil
+    end
+    E::Watch.install!
+    hunting = false
+    tracking = E::Tracking::Policy.new
+    loop do
+      behaviors = build(profile, world, tracking: tracking)
+      current = behaviors
+      if hunting && behaviors[:area].too_big?
+        msg('error', "bounties: refusing to hunt #{profile.name} with an unbounded area; add a boundary")
+        return :unbounded_area
+      end
+      engine = E::Engine.new(world: world, behaviors: [bounty, *behaviors.values_at(:survival, :cleanse, :flee, :rest, :loot, :loadout, :maintain, :engage, :wander)].compact)
+      wire(engine, behaviors)
+      behaviors[:rest]&.away = -> { bounty.phase == :forage }
+      # one trace teardown per engine, not one exit hook each: those piled
+      # up and repeated the file reminder once per hunt at the exit
+      finish_trace = trace(engine, exit_hook: false, remind: first)
+      first = false
+      E::Events.on(:bounty_stage) { |e| msg('debug', "bounty: #{e.data[:stage]} (#{e.data[:type]})") }
+      E::Events.on(:bounty_removing) { |e| msg('warn', "bounty: handing back #{e.data[:type]}: #{e.data[:reason]}") }
+      E::Events.on(:bounty_hunt) { |e| msg('info', "bounty: hunting #{e.data[:creature] || 'through the cooldown'} with #{e.data[:profile]}") }
+      E::Events.on(:bounty_error) { |e| msg('error', "bounty: #{e.data[:reason]}") }
+      E::Events.on(:bounty_unsupported) { |e| msg('error', "bounty: #{e.data[:type]} tasks are not run by eohunter yet") }
+      E::Events.on(:bounty_waiting) { |e| msg('info', "bounty: waiting, #{e.data[:reason]}") }
+      E::Events.on(:bounty_script) { |e| msg('info', "bounty: ;#{e.data[:script]} #{e.data[:args]}") }
+      E::Events.on(:bounty_brooch) { |e| msg('info', "brooch: #{e.data[:rubbed].map { |orb, got| "#{orb} #{got}" }.join(', ')}") }
+      E::Events.on(:bounty_reduced) do |e|
+        d = e.data
+        what = d[:reducer] == :absorbs ? 'no reducer, it absorbs in time' : (d[:reducer] || 'no reducer worked')
+        what = "#{what} (brooch: #{d[:brooch]})" if d[:brooch] && d[:reducer] != :spirit
+        msg('info', "before the hunt: #{what} (#{d[:fxp]}/#{d[:cap]}, #{d[:over]} over, ~#{d[:per_minute]}/min " \
+                    "absorbs it in #{d[:absorb_minutes]} min; next turn-in in ~#{d[:window]} min)")
+      end
+      E::Events.on(:bounty_rescue) { msg('info', 'bounty: the child is here; walking it to a guard') }
+      E::Events.on(:bounty_rescue_step) { |e| msg('debug', "rescue: #{e.data[:result]}") }
+      E::Events.on(:bounty_foraged) { |e| msg('info', "foraged #{e.data[:held]} of #{e.data[:needed]} #{e.data[:item]}") }
+      E::Events.on(:bounty_forage_room) do |e|
+        why = { empty: 'FORAGE SENSE says no slots left', run: 'creatures here, and the run option', claimed: 'Claim.mine? says the room is not ours',
+                void: 'a black void here', skip: 'not workable' }.fetch(e.data[:entered], e.data[:entered].to_s)
+        msg('warn', "forage: passing room #{e.data[:room]}: #{why}")
+      end
+      E::Events.on(:bounty_forage_short) { |e| msg('warn', "forage: every room tried, #{e.data[:held]} of #{e.data[:needed]} held") }
+      # what each forage room's checks saw, for the debug trace
+      E::Events.on(:bounty_forage_look) do |e|
+        d = e.data
+        msg('debug', "forage look #{d[:room]} (here #{d[:here]}): mine #{d[:mine]}, others #{d[:others].inspect}, claimed #{d[:claimed_room]}, " \
+                     "targets #{d[:targets].inspect}, run #{d[:run]}, void #{d[:void]}")
+      end
+      E::Events.on(:bounty_forage_sense) { |e| msg('debug', "forage sense #{e.data[:room]}: slots #{e.data[:slots].inspect} from #{e.data[:lines].inspect}") }
+      E::Events.on(:bounty_forage_try) { |e| msg('debug', "forage #{e.data[:item]} in #{e.data[:room]}: #{e.data[:result]}") }
+      behaviors[:rest].start!(world) if hunting
+      engine.run
+      E::Events.reset!
+      switching = engine.stop_reason == :switch_profile && request
+      finish_trace.call(final: !switching)
+      finish_trace = nil
+      break unless switching
+
+      name, task = request
+      request = nil
+      profile = read.call(name, **task)
+      policy.fried = profile['fried'] # the completion rule's mind, per hunt (ebounty set_eval)
+      tracking = E::Tracking::Policy.new(bandits: task[:bandits] ? true : false, creature: task[:track])
+      hunting = true
+    end
+    stopped || engine&.stop_reason
   end
 
   # Bind movement evidence to real completed owner turns. The completed
@@ -1052,6 +1231,19 @@ if controlled && (trial.nil? || dry || mode || !options.empty? || name.match?(/\
   raise EO::Engine::Controller::Invalid, 'controlled eohunter requires one reviewed profile and one bounded trial sequence'
 end
 world = EO::Engine::World.new
+# ;eohunter bounties: eohunter drives the bounty cycle itself
+if name =~ /\Abounties\z/i
+  if mode
+    EOHunter.msg('error', 'bounties: groups are not supported yet; run it solo')
+    exit
+  end
+  if options.first =~ /\Aset\z/i
+    EOHunter.bounty_chain_set(options[1..])
+  else
+    EOHunter.run_bounties(world, dry: dry)
+  end
+  exit
+end
 # bandit mode from the word or from the bounty (bigshot):
 # Lich's Bounty::Task says whether the task is a bandit one
 bounty_task = world.bounty_task

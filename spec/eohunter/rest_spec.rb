@@ -156,6 +156,25 @@ RSpec.describe EO::Engine::Behaviors::Rest do
     raise "never reached #{phase}, at #{rest.phase}"
   end
 
+  it 'lets go while something else has taken us out of the resting room' do
+    me.mana_pct = 10
+    rest.wants_control?(world)
+    run_until(:resting)
+    rest.away = -> { true }
+    world.room = OpenStruct.new(id: 30_816, targets: [])
+    expect(rest.wants_control?(world)).to be false
+    world.room.id = policy.resting_room
+    expect(rest.wants_control?(world)).to be true
+  end
+
+  it 'keeps the rest when the player walks out of the resting room' do
+    me.mana_pct = 10
+    rest.wants_control?(world)
+    run_until(:resting)
+    world.room = OpenStruct.new(id: 30_816, targets: [])
+    expect(rest.wants_control?(world)).to be true
+  end
+
   # bigshot pre_hunt: prepare_for_movement() casts the signs after the
   # gather at the last rally room, before the hunting scripts and the
   # goto. Rest outranks Maintain and holds control for the whole
