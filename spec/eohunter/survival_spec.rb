@@ -257,6 +257,12 @@ RSpec.describe EO::Engine::Behaviors::Survival do
     expect(guard.reason).to eq(:deader)
   end
 
+  it 'never pulls a rooted or stunned player, whom the game will not pull up' do
+    room.targets = [OpenStruct.new(type: 'aggressive npc')]
+    room.players = [['Ann', 'lying down and rooted'], ['Bob', 'stunned prone'], %w[Cal prone]].map { |n, st| OpenStruct.new(noun: n, status: st) }
+    expect(EO::Engine::Survival::Predicates.to_pull(world, policy).map(&:noun)).to eq(['Cal'])
+  end
+
   it 'escapes, stands and pulls through the actions' do
     room.title = '[Temporal Rift]'
     escape = instance_double(EO::Engine::Actions::Escape, call: EO::Engine::Actions::Result.new(status: :success))

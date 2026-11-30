@@ -47,13 +47,15 @@ module EO::Engine
 
       # Players here on the ground and alive: with +pull+ any of
       # them while an aggressive creature is up, group members always.
+      # Not a rooted or stunned one: the game will not pull them up
+      # ("You are unable to pull"), and every try is a tick lost.
       #
       # @param world [World]
       # @param policy [Policy]
       # @return [Array] the players to pull, in the room's order
       # @bigshot pull
       def to_pull(world, policy)
-        players = Array(world.room.players).select { |p| p.status.to_s =~ DOWN && p.status.to_s !~ /dead/ }
+        players = Array(world.room.players).select { |p| p.status.to_s =~ DOWN && p.status.to_s !~ /dead|rooted/ && p.status.to_s !~ STUNNED }
         return players if policy.pull && Array(world.room.targets).any? { |t| t.type.to_s =~ /aggressive npc/ }
 
         nouns = world.group_nouns
@@ -204,7 +206,7 @@ module EO::Engine
     # @bigshot pull
     class Pull < Base
       # The game's answers to PULL, done or refused.
-      ANSWERS = /^You (?:help|pull|grab|assist)|is already standing|doesn't need your help|^What were you referring to\?|^I could not find|^Roundtime/
+      ANSWERS = /^You (?:help|pull|grab|assist)|^You are unable to pull|is already standing|doesn't need your help|^What were you referring to\?|^I could not find|^Roundtime/
 
       # @param world [World]
       # @param player [#noun] the player on the ground
