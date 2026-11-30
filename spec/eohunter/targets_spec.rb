@@ -48,6 +48,35 @@ RSpec.describe EO::Engine::Targets do
       expect(described_class.excluded_reason(npc(10, 'wolf', type: 'companion,aggressive npc'), policy)).to be_nil
     end
 
+    it "wants a dangerous creature by its name without grizzled or ancient" do
+      p = described_class::Policy.new(wanted: { 'triton warden' => 'c' })
+      expect(described_class.wanted?(npc(14, 'grizzled triton warden', noun: 'warden'), p)).to be(true)
+      expect(described_class.routine_for(npc(15, 'ancient triton warden', noun: 'warden'), p)).to eq('c')
+      expect(described_class.wanted?(npc(16, 'grizzled kobold', noun: 'kobold'), p)).to be(false)
+    end
+
+    it 'wants a boon creature by its name without the boon adjective' do
+      stub_const('Lich::Gemstone::CreatureTemplate', Module.new)
+      stub_const('Lich::Gemstone::CreatureTemplate::BOON_REGEX', /^(spiny|twinkling)\s+/i)
+      spiny = npc(13, 'spiny triton warlock', noun: 'warlock', type: 'aggressive npc,boon')
+      p = described_class::Policy.new(wanted: { 'triton warlock' => 'b' })
+      expect(described_class.wanted?(spiny, p)).to be(true)
+      expect(described_class.routine_for(spiny, p)).to eq('b')
+      expect(described_class.excluded_reason(spiny, described_class::Policy.new(invalid: ['triton warlock']))).to eq(:invalid)
+    end
+
+    it 'wants a boon creature whose boon took the place of the listed first adjective' do
+      stub_const('Lich::Gemstone::CreatureTemplate', Module.new)
+      stub_const('Lich::Gemstone::CreatureTemplate::BOON_REGEX', /^(glorious|spiny)\s+/i)
+      p = described_class::Policy.new(wanted: { 'triton warlock' => 'a', 'spectral triton protector' => 'b', 'grizzled triton fanatic' => 'c' })
+      glorious = npc(20, 'glorious triton protector', noun: 'protector', type: 'aggressive npc,boon')
+      expect(described_class.wanted?(glorious, p)).to be(true)
+      expect(described_class.routine_for(glorious, p)).to eq('b')
+      # not a plain one under another adjective, nor a boon in place of grizzled
+      expect(described_class.wanted?(npc(21, 'tattooed triton protector', noun: 'protector'), p)).to be(false)
+      expect(described_class.wanted?(npc(22, 'spiny triton fanatic', noun: 'fanatic', type: 'aggressive npc,boon'), p)).to be(false)
+    end
+
     it 'rejects a boon creature whose known abilities are on the ignore list, and only then' do
       boon = npc(11, 'glowing kobold', noun: 'kobold', type: 'aggressive npc,boon')
       known = { '11' => %w[extra_elem regen] }

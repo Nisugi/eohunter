@@ -43,6 +43,21 @@ module EO::Engine
         @matchers ||= (wanted.nil? || wanted.empty? ? { '.+' => 'a' } : wanted).map { |key, letter| [/^#{key}$/i, letter] }
       end
 
+      # A boon takes the place of a creature's first adjective: "spectral
+      # triton protector" is "glorious triton protector" with a boon. Each
+      # entry of three words or more, less its first word, by the entry's
+      # pattern; a grizzled or ancient entry names that creature only.
+      #
+      # @return [Hash{Regexp => Regexp}]
+      def boon_matchers
+        @boon_matchers ||= Array(wanted).each_with_object({}) do |(key, _), h|
+          words = key.to_s.split
+          next if words.size < 3 || key.to_s =~ Targets::DANGEROUS
+
+          h[/^#{key}$/i] = /^#{words.drop(1).join(' ')}$/i
+        end
+      end
+
       # The invalid_targets names and nouns, always an Array.
       #
       # @return [Array<String>]
@@ -68,6 +83,11 @@ module EO::Engine
     #
     # @bigshot should_flee?
     SUMMONED_NOUNS = /^(?:grik|grik'trak|grik'mlar|grik'pwal|grik'tval|verlok|verlok'asha|verlok'cina|verlok'ar|imp|abyran|abyran'a|abyran'sa|grantris|igaesha|haze|rouk|brume|haar|murk|nyle|mist|smoke|vapor|fog|aishan|shien|darkling|shadowling|arashan)$/i
+    # A dangerous-creature task's quarry: the task names "a triton
+    # warden" and the one to hunt is "a grizzled triton warden" (or
+    # ancient). Not a boon, so not on Lich's list.
+    DANGEROUS = /^(?:grizzled|ancient)\s+/i
+
     # bigshot: names never fought, whatever the profile says.
     #
     # @bigshot should_flee?
@@ -213,7 +233,7 @@ module EO::Engine
       # @bigshot should_flee?
       # @bigshot valid_target?
       def excluded_reason(creature, policy)
-        return :invalid if policy.invalid_list.include?(creature.name) || policy.invalid_list.include?(creature.noun)
+        return :invalid if (names(creature) & policy.invalid_list).any?
         return :untargetable if policy.untargetable_set.include?(creature.name)
         return :summoned if creature.noun.to_s =~ SUMMONED_NOUNS
         return :never if NEVER_NAMES.include?(creature.name)
@@ -259,7 +279,41 @@ module EO::Engine
       # @bigshot sort_npcs
       # @bigshot priority_matchers
       def wanted?(creature, policy)
-        policy.matchers.any? { |rx, _| creature.name.to_s =~ rx || creature.noun.to_s =~ rx }
+        policy.matchers.any? { |rx, _| matches?(creature, rx, policy) }
+      end
+
+      # What a creature answers to: its name, its name without the boon
+      # adjective the game puts in front ("spiny triton warlock" is a
+      # triton warlock) or a dangerous creature's "grizzled" or
+      # "ancient", and its noun.
+      #
+      # @param creature [#name, #noun]
+      # @return [Array<String>]
+      def names(creature)
+        name = creature.name.to_s
+        [name, base_name(name), creature.noun.to_s].uniq
+      end
+
+      # @param name [String]
+      # @return [String] the name less a leading dangerous-creature word
+      #   and boon adjective (Lich's list)
+      def base_name(name)
+        name = name.sub(DANGEROUS, '')
+        return name unless defined?(::Lich::Gemstone::CreatureTemplate::BOON_REGEX)
+
+        name.sub(::Lich::Gemstone::CreatureTemplate::BOON_REGEX, '')
+      end
+
+      # @api private
+      def matches?(creature, rx, policy)
+        return true if names(creature).any? { |n| n =~ rx }
+
+        boon = policy.boon_matchers[rx]
+        return false if boon.nil?
+
+        name = creature.name.to_s.sub(DANGEROUS, '')
+        stripped = base_name(name)
+        stripped != name && stripped =~ boon ? true : false
       end
 
       # The routine letter for a creature: its entry in the targets list,
@@ -270,7 +324,7 @@ module EO::Engine
       # @return [String] a letter 'a'..'j', or 'quick'
       # @bigshot find_routine
       def routine_for(creature, policy)
-        entry = policy.matchers.find { |rx, _| creature.name.to_s =~ rx || creature.noun.to_s =~ rx }
+        entry = policy.matchers.find { |rx, _| matches?(creature, rx, policy) }
         entry ? entry.last : 'a'
       end
 
@@ -282,7 +336,7 @@ module EO::Engine
       # @return [Integer, Float] the index, or Float::INFINITY
       # @bigshot priority_rank
       def rank(creature, policy)
-        index = policy.matchers.index { |rx, _| creature.name.to_s =~ rx || creature.noun.to_s =~ rx }
+        index = policy.matchers.index { |rx, _| matches?(creature, rx, policy) }
         index.nil? ? Float::INFINITY : index
       end
 
