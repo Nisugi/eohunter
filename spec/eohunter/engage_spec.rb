@@ -794,16 +794,59 @@ RSpec.describe EO::Engine::Behaviors::Engage do
     end
   end
 
-  it 'learns an untargetable name from the probe and moves on' do
-    refused = EO::Engine::Actions::Result.new(status: :failed, reason: :untargetable)
-    allow(EO::Engine::Actions::Target).to receive(:new).and_return(instance_double(EO::Engine::Actions::Target, call: refused))
-    learned = []
-    EO::Engine::Events.on(:untargetable_learned) { |e| learned << e.data[:name] }
-    expect(engage.tick(world).reason).to eq(:untargetable)
-    expect(learned).to eq(['kobold'])
-    expect(tp.untargetable_set).to eq(['kobold'])
-    expect(engage.wants_control?(world)).to be true
-    expect(engage.send(:next_target, world).id).to eq('2')
+  describe 'a refused TARGET' do
+    let(:now) { [Time.at(1000)] }
+    let(:clock) { Object.new.tap { |c| t = now; c.define_singleton_method(:now) { t.first } } }
+    let(:engage) { described_class.new(policy: policy, targets_policy: tp, stance: ->(_s) { true }, clock: clock) }
+    let(:learned) { [] }
+    let(:refused) { EO::Engine::Actions::Result.new(status: :failed, reason: :untargetable, line: "You can't target a kobold.") }
+
+    before do
+      room.targets = [npc(1), npc(3), npc(2, 'orc')]
+      room.creatures = room.targets.dup
+      allow(EO::Engine::Actions::Target).to receive(:new).and_return(instance_double(EO::Engine::Actions::Target, call: refused))
+      EO::Engine::Events.on(:untargetable_learned) { |e| learned << e.data[:name] }
+    end
+
+    def later(seconds) = now[0] += seconds
+
+    it 'skips that creature and learns nothing from one refusal' do
+      expect(engage.tick(world).reason).to eq(:untargetable)
+      expect(engage.send(:next_target, world).id).to eq('3')
+      later(2)
+      engage.wants_control?(world)
+      expect(learned).to be_empty
+    end
+
+    it 'learns nothing when the refused creature turns out dead' do
+      engage.tick(world)
+      room.creatures.first.status = 'dead'
+      later(2)
+      engage.tick(world)
+      room.creatures[1].status = 'dead'
+      later(2)
+      engage.wants_control?(world)
+      expect(learned).to be_empty
+      expect(tp.untargetable_set).to be_empty
+    end
+
+    it 'learns the name once two living creatures of it refuse' do
+      engage.tick(world)
+      later(2)
+      engage.tick(world)
+      later(2)
+      engage.wants_control?(world)
+      expect(learned).to eq(['kobold'])
+      expect(tp.untargetable_set).to eq(['kobold'])
+      expect(engage.send(:next_target, world).id).to eq('2')
+    end
+
+    it 'fights a creature of a learned name that swings at us' do
+      tp.untargetable_set << 'kobold'
+      expect(engage.send(:next_target, world).id).to eq('2')
+      EO::Engine::Events.emit(:incoming_swing, target_id: '3')
+      expect(engage.send(:next_target, world).id).to eq('3')
+    end
   end
 
   it 'does not blacklist a species when an ally kills the target during the target probe' do

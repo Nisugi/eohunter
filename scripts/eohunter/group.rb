@@ -2370,6 +2370,7 @@ module EO::Engine
       # @param world [World]
       # @return [Boolean]
       def wants_control?(world)
+        settle_refusals(world)
         return false unless @attacking
         return false unless leader_here?(world)
         return false if @member.leader_phase == :resting

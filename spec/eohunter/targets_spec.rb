@@ -37,6 +37,21 @@ RSpec.describe EO::Engine::Targets do
       expect(described_class.excluded_reason(orc, p)).to eq(:untargetable)
     end
 
+    it 'counts a learned name that swings at us as a candidate: the fight Muster waits on' do
+      p = described_class::Policy.new(untargetable: ['cave orc'])
+      expect(described_class.candidates([orc], p)).to be_empty
+      p.attacked_by!(orc.id)
+      expect(described_class.excluded_reason(orc, p)).to be_nil
+      expect(described_class.candidates([orc], p)).to eq([orc])
+    end
+
+    it 'still rejects the one creature whose own TARGET was refused' do
+      p = described_class::Policy.new
+      p.attacked_by!(orc.id)
+      p.refused!(orc.id, orc.name, 0)
+      expect(described_class.excluded_reason(orc, p)).to eq(:untargetable)
+    end
+
     it 'rejects summoned helpers and troll parts' do
       expect(described_class.excluded_reason(npc(6, 'shadowy haze', noun: 'haze'), policy)).to eq(:summoned)
       expect(described_class.excluded_reason(npc(7, 'quickly growing troll king', noun: 'king'), policy)).to eq(:never)
