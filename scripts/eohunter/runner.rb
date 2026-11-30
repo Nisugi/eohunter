@@ -68,6 +68,18 @@ module EO::Engine
       @completed_ticks = 0
       @pause_owners = {}
       @pause_mutex = Mutex.new
+      @on_trip = nil
+    end
+
+    # A trip's way out other than the stop: given the kind and the behavior,
+    # a truthy answer means it was handled (a return to rest begun, say) and
+    # the engine runs on with the streak cleared. A fatal action always stops.
+    #
+    # @yieldparam kind [Symbol] :repeated_failures or :fire_budget
+    # @yieldparam behavior [Behavior] the one that tripped it
+    # @return [void]
+    def on_trip(&block)
+      @on_trip = block
     end
 
     # Fires inside each budgeted behavior's window right now, `{name => count}`.
@@ -355,6 +367,11 @@ module EO::Engine
       Events.emit(:watchdog_tripped, kind: kind, behavior: behavior.name, count: count,
                                      reason: reason, line: line,
                                      evaluations: @last_evaluations.dup)
+      if kind != :fatal_action && @on_trip&.call(kind, behavior)
+        @consecutive_failures = 0
+        @fires[behavior.name].clear
+        return
+      end
       stop!(kind)
     end
 

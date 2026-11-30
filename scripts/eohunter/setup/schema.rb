@@ -11,7 +11,7 @@ module EO
         'creatures' => %w[targets quickhunt_targets invalid_targets always_flee_from boons_ignore boons_flee track track_creature],
         'hunting'   => %w[hunting_stance wander_stance stand_stance turbo weapon_reaction loot_script priority delay_loot loot_stance sneaky_sneaky flee_count flee_message wander_wait
                           flee_clouds flee_vines flee_webs flee_voids lone_targets_only final_loot ignore_disks box_in_hand],
-        'rest'      => %w[fried overkill lte_boost oom encumbered encumbrance_grace_seconds wounded_eval creeping_dread crushing_dread wot_poison confusion
+        'rest'      => %w[fried overkill lte_boost oom encumbered encumbrance_grace_seconds wounded_eval watchdog_return creeping_dread crushing_dread wot_poison confusion
                           resting_room_id return_waypoint_ids resting_commands resting_scripts after_town_rest
                           rest_till_exp rest_till_mana rest_till_spirit rest_till_percentstamina
                           fog_return custom_fog fog_optional fog_rift
@@ -100,6 +100,7 @@ module EO
         'troubadours_rally'           => ['Rally the group (1040)', 'Troubadour\'s Rally when you are webbed, asleep, stunned or frozen, or a group member has an ailment.'],
         'group_aid'                   => ['Group aid', 'Help a group member who has an ailment you can cure. One who is stunned, webbed or asleep comes before your own poison; their poison or disease comes after yours.'],
         'group_deader'                => ['Stop for a dead member', 'Stop hunting when a group member dies.'],
+        'watchdog_return'             => ['Go home on a watchdog trip', 'When the watchdog trips with creatures in the room, return to rest instead of stopping the hunt there.'],
         'quiet_followers'             => ['Leader services first', 'Followers wait for the leader before starting their own rest.'],
         'never_loot'                  => ['Never loot', 'Characters who are never sent to loot. Comma separated.'],
         'field_rest_commands'         => ['Field rest commands', 'Commands to send, in order, at the field rest room.'],

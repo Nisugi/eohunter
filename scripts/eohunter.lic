@@ -1232,6 +1232,16 @@ EOHunter.wire(engine, behaviors)
 EOHunter.trace(engine)
 rest = behaviors[:rest]
 engage = behaviors[:engage]
+# watchdog_return: a trip in a room with something hostile in it goes
+# home instead of stopping, which leaves the group standing in the
+# fight. Once; a trip on the way out, or with the room clear, stops.
+engine.on_trip do |kind, behavior|
+  next false unless profile['watchdog_return']
+  next false if rest.resting? || world.room.targets.empty?
+
+  EOHunter.msg('error', "watchdog: #{kind} in #{behavior.name} with creatures here; returning instead of stopping")
+  rest.request_return!("watchdog: #{kind} in #{behavior.name}")
+end
 if leader
   EOHunter.wire_movement(engine, leader: leader) if leader.strict_movement?
   engine.on_tick do |w|
