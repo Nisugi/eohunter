@@ -419,6 +419,18 @@ RSpec.describe EO::Engine::Behaviors::Maintain do
 
   after { EO::Engine::Events.reset!; EO::Engine::Watch.clear! }
 
+  it 'stops casting for a while and rests when an injury refuses the cast' do
+    spell(1712)
+    stuck = []
+    EO::Engine::Events.on(:maintain_stuck) { |e| stuck << e.data[:reason] }
+    refused = EO::Engine::Actions::Result.new(status: :failed, reason: :cannot_prepare, line: "You can't make that dextrous of a move!")
+    allow(maintain).to receive(:maintain_once).and_return(refused)
+    expect(maintain.wants_control?(world)).to be true
+    maintain.tick(world)
+    expect(stuck).to eq(["injured: You can't make that dextrous of a move!"])
+    expect(maintain.wants_control?(world)).to be false
+  end
+
   it 'casts one due sign per tick, in list order, and stops when all are up' do
     spell(1712); spell(902)
     expect(maintain.wants_control?(world)).to be true
