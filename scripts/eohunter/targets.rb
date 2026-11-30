@@ -71,7 +71,77 @@ module EO::Engine
       #
       # @return [Array<String>]
       def ignore_list      = Array(boons_ignore)
+
+      # Creatures a TARGET was refused on this session: id => { name:, at:,
+      # confirmed: }. That creature is not tried again; its name is only
+      # learned once refusals on LEARN_AFTER living creatures confirm it.
+      #
+      # @return [Hash{String => Hash}]
+      def refusals = (@refusals ||= {})
+
+      # Creatures that have swung at us this session, by id. One of these
+      # is fought, and counts as the fight, even when its name was learned
+      # untargetable: a wrong entry must not leave the group standing
+      # while it is attacked.
+      #
+      # @return [Array<String>]
+      def attackers = (@attackers ||= [])
+
+      # @param id [#to_s] the creature that swung at us
+      # @return [void]
+      def attacked_by!(id)
+        id = id.to_s
+        return if id.empty? || attackers.include?(id)
+
+        attackers << id
+        attackers.shift while attackers.size > 200
+      end
+
+      # A TARGET refused on this creature.
+      #
+      # @param id [#to_s]
+      # @param name [String]
+      # @param at [Numeric] seconds
+      # @return [void]
+      def refused!(id, name, at)
+        refusals[id.to_s] = { name: name.to_s, at: at.to_f, confirmed: false }
+      end
+
+      # Each refusal at least Targets::CONFIRM_AFTER old is judged on the
+      # creature as the room now shows it: dead or gone, it was another
+      # member's kill landing first (the game sends the death before
+      # Lich applies it), and nothing is learned; still alive, it is a
+      # real refusal. A name refused on LEARN_AFTER living creatures is
+      # returned, to be learned.
+      #
+      # @param creatures [Array<#id, #status>] the room's creatures
+      # @param now [Numeric] seconds
+      # @return [Array<String>] names newly confirmed untargetable
+      def settle_refusals(creatures, now)
+        here = Array(creatures).to_h { |c| [c.id.to_s, c] }
+        refusals.each do |id, r|
+          next if r[:confirmed] || r[:race] || now - r[:at] < Targets::CONFIRM_AFTER
+
+          creature = here[id]
+          if creature.nil? || creature.status.to_s =~ /dead|gone/
+            r[:race] = true
+          else
+            r[:confirmed] = true
+          end
+        end
+        refusals.shift while refusals.size > 200
+        learned = refusals.values.select { |r| r[:confirmed] }.group_by { |r| r[:name] }
+                          .select { |_, rs| rs.size >= Targets::LEARN_AFTER }.keys
+        learned - untargetable_set
+      end
     end
+
+    # Seconds after a refused TARGET before the creature is judged: the
+    # room update that applies a death the game already sent.
+    CONFIRM_AFTER = 1.5
+    # Living creatures of one name the game must refuse before the name is
+    # learned untargetable.
+    LEARN_AFTER = 2
 
     # The roster is Lich's GameObj.targets, which already drops the dead
     # and gone, severed appendages (keeping the kraken tentacles that
@@ -234,7 +304,10 @@ module EO::Engine
       # @bigshot valid_target?
       def excluded_reason(creature, policy)
         return :invalid if (names(creature) & policy.invalid_list).any?
-        return :untargetable if policy.untargetable_set.include?(creature.name)
+        return :untargetable if policy.refusals.key?(creature.id.to_s)
+        if policy.untargetable_set.include?(creature.name) && !policy.attackers.include?(creature.id.to_s)
+          return :untargetable
+        end
         return :summoned if creature.noun.to_s =~ SUMMONED_NOUNS
         return :never if NEVER_NAMES.include?(creature.name)
 

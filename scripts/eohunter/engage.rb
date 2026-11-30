@@ -928,6 +928,7 @@ module EO::Engine
         # (2842, 2844); Lich carries both as :rooted and :unrooted.
         Events.on(:rooted) { @state.rooted = true }
         Events.on(:unrooted) { @state.rooted = false }
+        Events.on(:incoming_swing) { |e| @targets_policy.attacked_by!(e.data[:target_id]) }
         Events.on(:swift_justice) { |e| @state.swift_justice = e.data[:charges].to_i }
         Events.on(:unarmed_tier) { |e| @state.unarmed_tier = e.data[:tier].to_i }
         Events.on(:bolted) { @state.bolted! }
@@ -997,6 +998,7 @@ module EO::Engine
       # @param world [World]
       # @return [Boolean]
       def wants_control?(world)
+        settle_refusals(world)
         # Both sides .to_s, so an unmapped room (id nil) compared '' == ''
         # and every behaviour read the room as combat-blocked. Nothing is
         # blocked until something blocks it.
@@ -1298,12 +1300,28 @@ module EO::Engine
             return Actions::Result.new(status: :skipped, reason: :target_gone, line: result.line)
           end
 
-          @targets_policy.untargetable_set << @target.name unless @targets_policy.untargetable_set.include?(@target.name)
-          @state.untargetable_learned << @target.name
-          Events.emit(:untargetable_learned, name: @target.name)
+          # The guard above misses most of them: the game sends the death
+          # first, and Lich applies it with the next room update, after the
+          # refusal. This creature is not tried again; the name is learned
+          # only when settle_refusals finds LEARN_AFTER of them still alive.
+          @targets_policy.refused!(@target.id, @target.name, @clock.now.to_f)
           @target = nil
         end
         result
+      end
+
+      # Learn the names that refused TARGET on enough living creatures.
+      #
+      # @param world [World]
+      # @return [void]
+      def settle_refusals(world)
+        return if @targets_policy.refusals.empty?
+
+        @targets_policy.settle_refusals(world.room.creatures, @clock.now.to_f).each do |name|
+          @targets_policy.untargetable_set << name
+          @state.untargetable_learned << name
+          Events.emit(:untargetable_learned, name: name)
+        end
       end
 
       def run_line(world, line)
