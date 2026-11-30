@@ -1282,7 +1282,9 @@ module EO::Engine
       end
 
       def run_line(world, line)
-        blocked = EO::Engine::Engage::Conditions.blocked_by(line, world, @target, @state, @targets_policy, now: @clock.now)
+        # eachtarget asks each creature in turn (routines.rb each_target):
+        # asked here, the current target's answer ran or skipped them all.
+        blocked = blocked_for(world, line, @target) unless line.text =~ /^eachtarget\b/i
         return Actions::Result.new(status: :skipped, reason: :condition, line: blocked) if blocked
 
         preparation = named_preparation?(line.text)
@@ -1345,6 +1347,16 @@ module EO::Engine
       end
 
       public
+
+      # The modifier that skips `line` against `creature`, nil to run it.
+      #
+      # @param world [World]
+      # @param line [Line]
+      # @param creature [#id, #name, nil]
+      # @return [String, nil]
+      def blocked_for(world, line, creature)
+        EO::Engine::Engage::Conditions.blocked_by(line, world, creature, @state, @targets_policy, now: @clock.now)
+      end
 
       # bigshot sleeps in one-second slices and breaks on should_rest? or a
       # dead target (cmd_sleep 6548-6552). A bare Kernel#sleep held the tick
