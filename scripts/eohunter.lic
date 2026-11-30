@@ -523,7 +523,9 @@ module EOHunter
     E::Events.on(:hunt_ended) { |e| msg('warn', "hunt ended: #{e.data[:reason]}#{e.data[:unacked].any? ? "; never answered: #{e.data[:unacked].join(', ')}" : ''}") }
     E::Events.on(:rested) { |e| msg('info', "rested: #{e.data[:reason]}") }
     E::Events.on(:died) { |e| msg('error', "dead (#{e.data[:on_death]})"); engine.stop!(:dead) if e.data[:on_death] == :stop }
-    E::Events.on(:deader) { |e| msg('error', "dead player here: #{e.data[:players].join(', ')} - ;pause eohunter is bigshot's answer; stopping"); engine.stop!(:deader) }
+    # bigshot check_for_deaders_prone 3599: pause, ";u" to go on; while
+    # the player is still dead the next tick pauses again.
+    E::Events.on(:deader) { |e| msg('error', "dead player here: #{e.data[:players].join(', ')} - pausing; ;unpause eohunter to continue"); pause_script }
   end
 
   # The profile into the leader's (or solo) behaviors: Survival, Cleanse,

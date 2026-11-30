@@ -227,14 +227,16 @@ RSpec.describe EO::Engine::Behaviors::Survival do
     expect(EO::Engine::Actions::Command.new(world, command: 'stand').call.reason).to eq(:dead)
   end
 
-  it 'stops over a dead player and says so once per room' do
+  it 'holds over a dead player and says so every tick, never as a failure' do
     seen = []
     EO::Engine::Events.on(:deader) { |e| seen << e.data[:players] }
     room.players = [OpenStruct.new(noun: 'Ann', status: 'dead')]
     expect(survival.wants_control?(world)).to be true
-    expect(survival.tick(world).reason).to eq(:deader)
+    result = survival.tick(world)
+    expect(result.reason).to eq(:deader)
+    expect(result.failed?).to be false
     survival.tick(world)
-    expect(seen).to eq([['Ann']])
+    expect(seen).to eq([['Ann'], ['Ann']])
   end
 
   it 'can begin hunting from a town room containing an unrelated dead player' do
