@@ -188,7 +188,11 @@ module EO::Engine
     #   script's binding, so bleeding?, Char and Injured resolve)
     # @return [Rest::Policy]
     def rest_policy(wounded_binding: nil)
-      evaluator = self['wounded_eval'] && wounded_binding ? -> { eval(self['wounded_eval'], wounded_binding) ? true : false } : nil
+      # One evaluation at a time: Injured's checks toggle the game's injury
+      # mode on a cache miss, and a second thread reading XMLData.injuries
+      # mid-toggle sees scars, misses again and toggles over it.
+      lock = Mutex.new
+      evaluator = self['wounded_eval'] && wounded_binding ? -> { lock.synchronize { eval(self['wounded_eval'], wounded_binding) ? true : false } } : nil
       Rest::Policy.new(
         fried: self['fried'], overkill: self['overkill'], lte_boost: self['lte_boost'], oom: self['oom'], encumbered: self['encumbered'],
         encumbrance_grace: self['encumbrance_grace_seconds'],
