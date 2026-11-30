@@ -112,6 +112,16 @@ RSpec.describe 'the routine words in routines.rb' do
     expect(sent).to include('assume wolf')
   end
 
+  it "waits out 650's cast roundtime before the assume" do
+    spell(650)
+    me.define_singleton_method(:spell_active?) { |_n| false }
+    me.define_singleton_method(:effect_active?) { |n| n.to_s == 'Assume Aspect' }
+    wire(EO::Engine::Actions::Assume)
+    allow_any_instance_of(EO::Engine::Actions::Assume).to receive(:game_wait_rt) { |_a, kind| sent << "wait #{kind}" }
+    EO::Engine::Actions::Assume.new(world, aspect: 'serpent', extra: 'evoke').call
+    expect(sent.last(2)).to eq(['wait cast', 'assume serpent'])
+  end
+
   it 'sacrifices only an enticingly frail target with spirit to spare' do
     wire(EO::Engine::Actions::Sacrifice)
     allow_any_instance_of(EO::Engine::Actions::Sacrifice).to receive(:appraise).and_return(['The kobold is small in size and appears enticingly frail.'])
