@@ -178,6 +178,9 @@ if (running = Script.list.select { |s| s.name == me.name && !s.equal?(me) }).any
 end
 
 require 'drb'
+# The Lich floor in the header (required: Lich >= ...), enforced; Lich
+# explains and stops the script when it is older.
+Script.require_lich_version!
 load File.join(SCRIPT_DIR, 'eohunter', 'engine.rb')
 
 # The script's own glue: wires a bigshot profile to the engine, reports
