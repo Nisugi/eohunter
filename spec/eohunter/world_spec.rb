@@ -90,6 +90,12 @@ RSpec.describe EO::Engine::World do
       expect(world.me.stunned?).to be(true)
     end
 
+    it 'reads an empty mind before the game has sent the cap, when Lich gives NaN' do
+      allow(world).to receive(:experience).and_return(double('Experience', percent_fxp: Float::NAN))
+      expect(world.me.fxp_pct).to eq(0)
+      expect(EO::Engine::World.finite_pct(nil)).to eq(0.0)
+    end
+
     it "reads the exact experience numbers from Lich's Experience and the mind bar from XMLData" do
       allow(world).to receive(:experience).and_return(double('Experience', fxp_current: 1_234, fxp_max: 2_500, exp: 987_654, until_next: 12_346, percent_fxp: 49.36))
       xmldata.mind_text = 'muddled'

@@ -24,6 +24,16 @@ module EO::Engine
   # Spell, Stats/Skills, Map). Nothing here sends commands or parses text;
   # specs stub the source accessors (xmldata/gameobj/...) to fake any state.
   class World
+    # A percentage Lich computed, or 0.0 when it is not a number (NaN from
+    # a cap of 0, nil): read as nothing yet.
+    #
+    # @param value [Numeric, nil]
+    # @return [Float]
+    def self.finite_pct(value)
+      f = value.to_f
+      f.finite? ? f : 0.0
+    end
+
     # Rooms no automation can enter: gate StringProcs that cannot be
     # passed by script (e.g. 23339..23379 behind the Alpine Forest
     # spiked gate, whose wayto proc requires a heavy iron key or a
@@ -807,8 +817,11 @@ module EO::Engine
       # Field experience as a percentage of its cap (bigshot check_mind
       # 7100: Experience.percent_fxp).
       # @bigshot check_mind
+      # Lich divides by the cap, which is 0 until the game has sent the
+      # experience after a login: NaN then, and NaN.to_i raises. Unknown
+      # is taken as empty, so nothing waiting on the mind goes early.
       # @return [Integer]
-      def fxp_pct = @w.experience.percent_fxp.to_i
+      def fxp_pct = World.finite_pct(@w.experience.percent_fxp).to_i
 
       # @return [Integer] encumbrance as a percentage (Char.percent_encumbrance)
       def encumbrance_pct = @w.char.percent_encumbrance.to_i
