@@ -123,7 +123,7 @@ quickstrike rules and the `mstrike_mob` floor.
 | `wield <noun> [left]`, `store [left]` | hands, through Lich's Stash |
 | `sacrifice`, `stomp`, `leech`, `nudgeweapons`, `berserk` | as in bigshot |
 | `force <cmd> until 120` | repeat a command until its endroll reaches the goal |
-| `eachtarget <cmd>` | the command once at every valid creature |
+| `eachtarget <cmd>` | the command once at every valid creature, each one asked the line's conditions |
 | `celerity <cmd>`, `slayer <cmd>`, `tonis <cmd>` (or 506, 240, 1035) | the prefix spell first, then the command |
 
 Anything else is sent as a plain command and its answer returned.

@@ -304,26 +304,33 @@ module EO::Engine
         end
       end
 
-      # cmd_eachtarget: the command once at every valid creature,
-      # then the game's target back on ours.
+      # cmd_eachtarget: the command once at every valid creature the
+      # line's conditions allow, then the game's target back on ours.
       #
       # @bigshot cmd_eachtarget
       # @param engage [Behaviors::Engage]
       # @param world [World]
       # @param command [String] the routine command to run at each creature
       # @param line [Object] the routine line, re-dispatched with `command`
-      # @return [Actions::Result] the last creature's Result, or :no_target with none
+      # @return [Actions::Result] the last creature's Result; :condition when
+      #   the conditions skipped every creature, :no_target with none
       def each_target(engage, world, command, line)
         current = engage.target
         last = nil
+        blocked = nil
         Targets.candidates(world.room.targets, engage.targets_policy).each do |creature|
+          next if (blocked = engage.blocked_for(world, line, creature))
+
           Actions::Target.new(world, target: creature).call unless world.me.current_target_id.to_s == creature.id.to_s
           engage.retarget(creature)
           last = engage.dispatch(world, engage.with_target(command.strip.downcase, creature), line)
         end
         engage.retarget(current)
         Actions::Target.new(world, target: current).call if current && world.me.current_target_id.to_s != current.id.to_s
-        last || Actions::Result.new(status: :failed, reason: :no_target)
+        return last if last
+        return Actions::Result.new(status: :skipped, reason: :condition, line: blocked) if blocked
+
+        Actions::Result.new(status: :failed, reason: :no_target)
       end
     end
   end

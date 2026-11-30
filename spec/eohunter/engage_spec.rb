@@ -983,6 +983,37 @@ RSpec.describe EO::Engine::Behaviors::Engage do
     expect(calls.select { |tag, _| tag == :attack }.map { |_, kw| kw[:command] }).to eq(['attack #1', 'attack #2'])
   end
 
+  # The conditions were asked once, of the current target, so
+  # `eachtarget attack(frozen)` hit every creature or none.
+  describe 'eachtarget conditions' do
+    let(:frozen) { [] }
+
+    def freeze(id) = frozen << id
+
+    before do
+      policy.routines['a'] = ['eachtarget attack target(frozen)']
+      ids = frozen
+      world.define_singleton_method(:creature) do |id|
+        OpenStruct.new(id: id).tap { |c| c.define_singleton_method(:has_status?) { |s| s.to_s == 'immobilized' && ids.include?(id.to_s) } }
+      end
+    end
+
+    def attacked = calls.select { |tag, _| tag == :attack }.map { |_, kw| kw[:command] }
+
+    it 'skips each creature its conditions refuse' do
+      freeze('1')
+      engage.tick(world)
+      expect(attacked).to eq(['attack #2'])
+    end
+
+    it 'skips the line when they refuse every creature' do
+      freeze('1')
+      freeze('2')
+      expect(engage.tick(world)).to have_attributes(status: :skipped, reason: :condition)
+      expect(attacked).to be_empty
+    end
+  end
+
   # cmd_run_script waited 200 x 0.25 s and then answered :success with the
   # child still running, and the wait never heard the engine's stop.
   describe 'a routine script line' do
