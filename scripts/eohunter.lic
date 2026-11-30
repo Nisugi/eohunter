@@ -381,7 +381,8 @@ module EOHunter
     # Every wait inside an action checks this, and nothing ever set it, so
     # stop! could not shorten an fput or a roundtime wait already in
     # flight and every interrupted? guard in the engine was inert.
-    E::Actions::Base.interrupt = -> { engine.stopping? }
+    # and a stun ends the holder's action, so Cleanse and Survival get a turn
+    E::Actions::Base.interrupt = -> { engine.stopping? || engine.yielding? }
     # The bus isolates a handler's exception and hands it to a reporter
     # that defaulted to nil, so an error in any of the handlers below -
     # the CharSettings write, a nil in a payload, rest! raising -
