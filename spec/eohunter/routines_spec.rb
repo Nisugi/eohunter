@@ -75,6 +75,38 @@ RSpec.describe 'the routine words in routines.rb' do
     engage.dispatch(world, text, line)
   end
 
+  # Pixie's Mischief, in place of a routine `script reverb` that held the
+  # engine for seconds while it started and ran.
+  describe 'reverb' do
+    let(:cast) { [] }
+
+    before do
+      spell(607, name: 'Sounds')
+      spell(611, name: 'Moonbeam')
+      wire(EO::Engine::Actions::Command)
+      allow(engage).to receive(:spell) { |_w, _i, num, _e| cast << num; EO::Engine::Actions::Result.new(status: :success) }
+    end
+
+    def reverberating(name) = me.define_singleton_method(:buff_matching?) { |rx| "Reverberation of #{name}" =~ rx }
+
+    it 'casts the spell once the one to keep is the reverberation' do
+      reverberating('Moonbeam')
+      run('reverb 607 611')
+      expect([cast, sent]).to eq([[607], []])
+    end
+
+    it 'lets another reverberation go, then casts the one to keep' do
+      reverberating('Sounds')
+      run('reverb 607 611')
+      expect([cast, sent]).to eq([[611], ['gem activate pixie']])
+    end
+
+    it 'casts the one to keep when none is set' do
+      run('reverb 607 611')
+      expect([cast, sent]).to eq([[611], []])
+    end
+  end
+
   # `assume lion evoke` is the documented form (routines.md), and "evoke"
   # is not an aspect: "Aspect of the Evoke Cooldown" is not a spell, so
   # Lich's Spell[] answered nil and spell_active? raised NoMethodError -

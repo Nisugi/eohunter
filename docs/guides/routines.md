@@ -125,6 +125,7 @@ quickstrike rules and the `mstrike_mob` floor.
 | `force <cmd> until 120` | repeat a command until its endroll reaches the goal |
 | `eachtarget <cmd>` | the command once at every valid creature |
 | `celerity <cmd>`, `slayer <cmd>`, `tonis <cmd>` (or 506, 240, 1035) | the prefix spell first, then the command |
+| `reverb 607 611` | Pixie's Mischief: keep 611 set as the reverberation, and cast 607 once it is. Another reverberation is let go (`gem activate pixie`) and 611 cast to set it; with none, 611 is cast |
 
 Anything else is sent as a plain command and its answer returned.
 

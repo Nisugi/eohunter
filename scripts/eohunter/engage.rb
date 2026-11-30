@@ -869,7 +869,7 @@ module EO::Engine
       # "allycast NNN name": a support spell on a named group member.
       ALLY_CAST = /^allycast\s+(\d+)\s+(.+)$/i
       # Words that Routines (routines.rb) handles; fire has its aim there too
-      UNSUPPORTED = /^(?:prepare|resonance|jewel|throw|wand|wandolier|unarmed|smite|caststop|unravel|barddispel|stomp|leech|rapid(?:fire)?|depress|phase|curse|efury|dhurl|briar|assume|wield|store|tether|sacrifice|nudgeweapons?|berserk|force|eachtarget|dislodge|fire|celerity|haste|506|slayer|240|tonis|1035)\b/i
+      UNSUPPORTED = /^(?:prepare|resonance|jewel|throw|wand|wandolier|unarmed|smite|caststop|unravel|barddispel|stomp|leech|rapid(?:fire)?|depress|phase|curse|efury|dhurl|briar|assume|wield|store|tether|sacrifice|nudgeweapons?|berserk|force|eachtarget|reverb|dislodge|fire|celerity|haste|506|slayer|240|tonis|1035)\b/i
 
       # @param policy [Engage::Policy]
       # @param targets_policy [Targets::Policy]
