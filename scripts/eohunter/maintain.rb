@@ -655,6 +655,12 @@ module EO::Engine
         install_watch
       end
 
+      # A cast an injury refuses: arms, hands, head or throat. Retried, it
+      # fails every tick until the watchdog stops the engine mid-fight.
+      INJURED = /dextrous of a move|think clearly enough to prepare|searing pain in your throat|cough up some blood/
+      # Seconds no cast is tried after an injury refuses one.
+      INJURED_HOLD = 60
+
       # @return [Integer] 40
       def priority = 40
 
@@ -680,6 +686,7 @@ module EO::Engine
       def wants_control?(world)
         @due = nil
         return false unless @signs_wanted.call
+        return false if @injured_until && @clock.now < @injured_until
 
         return true if @buffs && @buffs.assess(world).any? { |need| %w[recast pending spellup spellup_check].include?(need.state) }
 
@@ -693,6 +700,16 @@ module EO::Engine
       # @param world [World]
       # @return [Actions::Result, nil] nil when nothing is due
       def tick(world)
+        result = maintain_once(world)
+        if result.respond_to?(:reason) && result.reason == :cannot_prepare && result.line.to_s =~ INJURED
+          @injured_until = @clock.now + INJURED_HOLD
+          # Rest goes home on it (:maintain_stuck), to heal
+          Events.emit(:maintain_stuck, reason: "injured: #{result.line}")
+        end
+        result
+      end
+
+      def maintain_once(world)
         return nil unless @signs_wanted.call
 
         if @buffs && @buffs.assess(world).any? { |need| %w[recast pending spellup spellup_check].include?(need.state) }
