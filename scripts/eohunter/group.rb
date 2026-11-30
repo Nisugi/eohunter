@@ -2460,7 +2460,9 @@ module EO::Engine
 
       # Not while independent, or parked in the resting room while the
       # leader rests; always mid-trip; else when the leader is not here or
-      # we are not in the group.
+      # we are not in the group. Once at the resting room during a rest,
+      # we are left alone (our resting scripts walk us to shops) until a
+      # follow_now calls us back.
       #
       # @param world [World]
       # @return [Boolean]
@@ -2468,6 +2470,12 @@ module EO::Engine
         return false if @independent
 
         @rejoin = false if leader_here?(world)
+        room = resting_room
+        @settled = room ? (@settled || room.to_s == world.room.id.to_s) : false
+        if @settled && room.to_s != world.room.id.to_s
+          cancel! if @trip
+          return false
+        end
         if parked?(world)
           # A trip that brought us here may still have go2 restoring its
           # travel equipment: tick takes it to the end, as on any arrival.
